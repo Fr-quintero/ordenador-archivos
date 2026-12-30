@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     static RE_DUP_SUF: OnceLock<Regex> = OnceLock::new();
     static RE_NORM_SEP: OnceLock<Regex> = OnceLock::new();
     let re_dup_suf = RE_DUP_SUF
@@ -73,6 +76,9 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                 });
                 let keep_norm = normaliza(&file_stem_str(&lista[0].path));
                 for m in lista.into_iter().skip(1) {
+                    if ctx.error_fatal.is_some() {
+                        return;
+                    }
                     if normaliza(&file_stem_str(&m.path)) == keep_norm
                         && sys::ruta_larga(&m.path).exists()
                     {
@@ -87,6 +93,9 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
 }
 
 pub(super) fn renombrar_genericos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     static RE_GENERICO: OnceLock<Regex> = OnceLock::new();
     static RE_CAT_TOP: OnceLock<Regex> = OnceLock::new();
     static RE_BAD_CHARS: OnceLock<Regex> = OnceLock::new();
@@ -104,6 +113,9 @@ pub(super) fn renombrar_genericos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas)
 
     (ctx.on_log)("[7/7] Renombrando nombres genéricos y sufijos (N)...");
     for f in get_arbol_archivos(ctx.root, &cfg.excluidas) {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         if ctx.desaparecidos.contains(&clave_ruta(&f.path)) || !sys::ruta_larga(&f.path).exists() {
             continue;
         }
@@ -178,6 +190,9 @@ pub(super) fn renombrar_genericos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas)
 
 pub(super) fn podar_carpetas_vacias(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
     for _ in 0..5 {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         let mut algo = false;
         let mut todas = Vec::new();
         let mut stack = vec![ctx.root.to_path_buf()];
@@ -199,6 +214,9 @@ pub(super) fn podar_carpetas_vacias(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
         }
         todas.sort_by_key(|a| Reverse(a.as_os_str().len()));
         for c in todas {
+            if ctx.error_fatal.is_some() {
+                return;
+            }
             if ctx.desaparecidos.contains(&clave_ruta(&c)) {
                 continue;
             }
@@ -215,12 +233,17 @@ pub(super) fn podar_carpetas_vacias(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                 continue;
             }
             let rel = rel_path(ctx.root, &c);
-            ctx.anota("podar_carpeta_vacia", &rel, "", "");
-            ctx.desaparecidos.insert(clave_ruta(&c));
             if !ctx.simular {
                 sys::quitar_solo_lectura(&c);
-                let _ = fs::remove_dir(sys::ruta_larga(&c));
+                if fs::remove_dir(sys::ruta_larga(&c)).is_err() {
+                    continue;
+                }
             }
+            ctx.anota("podar_carpeta_vacia", &rel, "", "");
+            if ctx.error_fatal.is_some() {
+                return;
+            }
+            ctx.desaparecidos.insert(clave_ruta(&c));
             algo = true;
         }
         if !algo {

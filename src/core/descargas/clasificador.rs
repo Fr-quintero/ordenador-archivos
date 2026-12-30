@@ -1,4 +1,4 @@
-use crate::core::common::{clave_ruta, es_descarga_en_curso};
+use crate::core::common::es_descarga_en_curso;
 use crate::core::config::ConfigDescargas;
 use crate::core::descargas::context::{
     contiene_ext, extension_lower, fecha_mod_ymd, get_arbol_archivos, regex_ymd, rel_path,
@@ -6,6 +6,7 @@ use crate::core::descargas::context::{
 };
 use crate::core::descargas::{CATS, CAT_CODE, CAT_DOC, CAT_MEDIA, CAT_SOFT, CAT_ZIP, REV_DIR};
 use crate::sys;
+use chrono::Local;
 use regex::Regex;
 use std::fs;
 use std::sync::OnceLock;
@@ -14,14 +15,19 @@ use std::time::SystemTime;
 pub(super) fn limpiar_basura_y_vacios(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
     static RE_BASURA: OnceLock<Regex> = OnceLock::new();
     let re_basura = RE_BASURA.get_or_init(|| {
-        Regex::new(r"(?i)^(?:~\$|\._)|(?:\.DS_Store|Thumbs\.db)$|(?i)^desktop\.ini$").unwrap()
+        Regex::new(r"(?i)^(?:~\$.*|\._.*|\.DS_Store|Thumbs\.db|desktop\.ini)$").unwrap()
     });
 
-    (ctx.on_log)("[1/7] Limpiando basura y archivos de 0 bytes...");
+    (ctx.on_log)("[1/7] Enviando basura a cuarentena y aislando archivos 0 bytes...");
     let ahora = SystemTime::now();
-    let min_basura_secs = cfg.dias_basura_minutos.saturating_mul(60);
+    let min_basura_secs = cfg.antiguedad_basura_minutos.saturating_mul(60);
+    let fecha_hoy = Local::now().format("%Y-%m-%d").to_string();
+    let dir_cuarentena = ctx.root.join(".ordenador").join("cuarentena").join(fecha_hoy);
     let mut vacios = Vec::new();
     for f in get_arbol_archivos(ctx.root, &cfg.excluidas) {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         let rel = rel_path(ctx.root, &f.path);
         if es_descarga_en_curso(&f.name) {
             ctx.anota("omitido_descarga_en_curso", &rel, "", "");
@@ -31,22 +37,31 @@ pub(super) fn limpiar_basura_y_vacios(ctx: &mut Contexto<'_>, cfg: &ConfigDescar
             if !rel.contains('\\') && f.name.eq_ignore_ascii_case("desktop.ini") {
                 continue;
             }
-            if let Some(m) = f.modified {
-                if let Ok(elapsed) = ahora.duration_since(m) {
+            let Some(m) = f.modified else {
+                ctx.anota("omitido_basura_sin_fecha", &rel, "", "fecha ilegible");
+                continue;
+            };
+            match ahora.duration_since(m) {
+                Ok(elapsed) => {
                     if elapsed.as_secs() < min_basura_secs {
                         ctx.anota("omitido_basura_reciente", &rel, "", "archivo reciente");
                         continue;
                     }
                 }
-            }
-            ctx.anota("eliminar_basura", &rel, "", &format!("{} B", f.length));
-            ctx.desaparecidos.insert(clave_ruta(&f.path));
-            if !ctx.simular {
-                sys::quitar_solo_lectura(&f.path);
-                if let Err(e) = fs::remove_file(sys::ruta_larga(&f.path)) {
-                    ctx.anota("ERROR_borrar", &rel, "", &e.to_string());
+                Err(_) => {
+                    ctx.anota("omitido_basura_fecha_futura", &rel, "", "fecha futura");
+                    continue;
                 }
             }
+            if !ctx.simular {
+                sys::quitar_solo_lectura(&f.path);
+            }
+            ctx.trae_a_carpeta(
+                &f.path,
+                &dir_cuarentena,
+                "cuarentena_basura",
+                &format!("{} B", f.length),
+            );
         } else if f.length == 0 {
             let ext = extension_lower(&f.path);
             if ext != ".lock" && !ext.is_empty() {
@@ -57,6 +72,9 @@ pub(super) fn limpiar_basura_y_vacios(ctx: &mut Contexto<'_>, cfg: &ConfigDescar
 
     let dir_vacios = ctx.root.join(REV_DIR).join("vacios_0B");
     for vp in vacios {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         if sys::ruta_larga(&vp).exists() {
             ctx.trae_a_carpeta(&vp, &dir_vacios, "cuarentena_vacio", "");
         }
@@ -64,6 +82,9 @@ pub(super) fn limpiar_basura_y_vacios(ctx: &mut Contexto<'_>, cfg: &ConfigDescar
 }
 
 pub(super) fn clasificar_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     (ctx.on_log)("[2/7] Clasificando archivos sueltos de la raíz...");
     let Ok(entries) = fs::read_dir(sys::ruta_larga(ctx.root)) else {
         return;
@@ -73,6 +94,9 @@ pub(super) fn clasificar_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
     let re_ymd = regex_ymd();
 
     for ent in items {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         let path = sys::sin_prefijo(&ent.path());
         let Ok(meta) = ent.metadata() else { continue };
         if meta.is_dir() {
@@ -121,6 +145,9 @@ pub(super) fn clasificar_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
 }
 
 pub(super) fn clasificar_carpetas_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     (ctx.on_log)("[3/7] Clasificando carpetas sueltas de la raíz...");
     let Ok(entries) = fs::read_dir(sys::ruta_larga(ctx.root)) else {
         return;
@@ -128,6 +155,9 @@ pub(super) fn clasificar_carpetas_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDesca
     let mut items: Vec<_> = entries.flatten().collect();
     items.sort_by_key(|e| e.file_name());
     for ent in items {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         let path = sys::sin_prefijo(&ent.path());
         if sys::es_reparse_point(&path) {
             continue;
@@ -154,6 +184,9 @@ pub(super) fn clasificar_carpetas_raiz(ctx: &mut Contexto<'_>, cfg: &ConfigDesca
 }
 
 pub(super) fn reubicar_en_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     (ctx.on_log)("[4/7] Reubicando ISO y comprimidos dentro de 01_Documentos...");
     let doc_root = ctx.root.join(CAT_DOC);
     if !sys::ruta_larga(&doc_root).exists() {
@@ -163,6 +196,9 @@ pub(super) fn reubicar_en_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDescarg
         return;
     };
     for ent in entries.flatten() {
+        if ctx.error_fatal.is_some() {
+            return;
+        }
         let path = sys::sin_prefijo(&ent.path());
         let Ok(meta) = ent.metadata() else { continue };
         let name = ent.file_name().to_string_lossy().to_string();
@@ -197,6 +233,9 @@ pub(super) fn reubicar_en_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDescarg
 }
 
 pub(super) fn ordenar_interior_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
+    if ctx.error_fatal.is_some() {
+        return;
+    }
     static RE_CAT_NUM: OnceLock<Regex> = OnceLock::new();
     static RE_COT: OnceLock<Regex> = OnceLock::new();
     static RE_ORD: OnceLock<Regex> = OnceLock::new();
@@ -226,6 +265,9 @@ pub(super) fn ordenar_interior_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDe
     let mut tematicas = Vec::new();
     if let Ok(entries) = fs::read_dir(sys::ruta_larga(&doc_root)) {
         for ent in entries.flatten() {
+            if ctx.error_fatal.is_some() {
+                return;
+            }
             if ent.metadata().map(|m| m.is_dir()).unwrap_or(false) {
                 let name = ent.file_name().to_string_lossy().to_string();
                 if re_cat_num.is_match(&name) {
@@ -279,6 +321,9 @@ pub(super) fn ordenar_interior_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDe
 
     if let Ok(entries) = fs::read_dir(sys::ruta_larga(&doc_root)) {
         for ent in entries.flatten() {
+            if ctx.error_fatal.is_some() {
+                return;
+            }
             let path = sys::sin_prefijo(&ent.path());
             let Ok(meta) = ent.metadata() else { continue };
             let name = ent.file_name().to_string_lossy().to_string();

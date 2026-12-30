@@ -3,7 +3,7 @@ mod context;
 mod mantenimiento;
 mod watcher;
 
-use crate::core::bitacora::{escribir_bitacora, ruta_bitacora_unica};
+use crate::core::bitacora::{ruta_bitacora_unica, EscritorBitacora};
 use crate::core::common::{guardar_estado_json, mutex_name_for_root, EstadoJson, ResumenEjecucion};
 use crate::core::config::ConfigDescargas;
 use crate::core::drive::DriveGuard;
@@ -112,6 +112,30 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         }
     };
 
+    let escritor = if simular {
+        None
+    } else {
+        let rep = root.join(REP_DIR);
+        let arch = ruta_bitacora_unica(&rep);
+        match EscritorBitacora::crear(&arch) {
+            Ok(w) => Some(w),
+            Err(err) => {
+                on_log(&format!("ERROR: {}", err));
+                return ResumenEjecucion {
+                    simulacion: false,
+                    cambios: 0,
+                    errores: 1,
+                    segundos: t0.elapsed().as_secs(),
+                    bitacora: None,
+                    movimientos: vec![],
+                    conteo: vec![],
+                    sin_clasificar: vec![],
+                    mensaje_error: Some(err),
+                };
+            }
+        }
+    };
+
     if !simular {
         for c in CATS {
             let p = root.join(c);
@@ -121,7 +145,7 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         }
     }
 
-    let mut ctx = Contexto::new(&root, simular, on_log);
+    let mut ctx = Contexto::new(&root, simular, escritor, on_log);
 
     limpiar_basura_y_vacios(&mut ctx, &cfg);
     clasificar_raiz(&mut ctx, &cfg);
@@ -134,14 +158,20 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
     renombrar_genericos(&mut ctx, &cfg);
     podar_carpetas_vacias(&mut ctx, &cfg);
 
-    let mut bitacora_path = None;
-    if !simular && !ctx.log_rows.is_empty() {
-        let rep = root.join(REP_DIR);
-        let arch = ruta_bitacora_unica(&rep);
-        if escribir_bitacora(&arch, &ctx.log_rows).is_ok() {
-            bitacora_path = Some(arch);
+    let registros_escritos = ctx.registros_escritos;
+    let error_fatal = ctx.error_fatal.take();
+    let bitacora_path = if let Some(w) = ctx.bitacora.take() {
+        let p = w.path().to_path_buf();
+        drop(w);
+        if registros_escritos == 0 && error_fatal.is_none() {
+            let _ = fs::remove_file(sys::ruta_larga(&p));
+            None
+        } else {
+            Some(p)
         }
-    }
+    } else {
+        None
+    };
 
     let hechos_keys = [
         "clasificar",
@@ -151,6 +181,7 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         "renombrar",
         "duplicado_exacto",
         "cuarentena_vacio",
+        "cuarentena_basura",
         "eliminar_basura",
         "podar_carpeta_vacia",
     ];
@@ -158,14 +189,17 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         .iter()
         .filter_map(|k| ctx.cuenta.get(*k))
         .sum();
-    let errores: usize = ctx
+    let mut errores: usize = ctx
         .cuenta
         .iter()
         .filter(|(k, _)| k.starts_with("ERROR_"))
         .map(|(_, v)| *v)
         .sum();
+    if error_fatal.is_some() {
+        errores = errores.max(1);
+    }
 
-    if !simular {
+    if !simular && error_fatal.is_none() {
         if let Some(ep) = &opts.estado_path {
             let tipo = match opts.modo {
                 ModoDescargas::SoloRaiz => "raiz",
@@ -199,7 +233,7 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         movimientos: ctx.movimientos,
         conteo,
         sin_clasificar: vec![],
-        mensaje_error: None,
+        mensaje_error: error_fatal,
     }
 }
 
@@ -210,7 +244,10 @@ fn ejecutar_reversion_descargas(
     on_log: &dyn Fn(&str),
 ) -> ResumenEjecucion {
     let rep_dir = root.join(REP_DIR);
-    let mut carpetas: Vec<PathBuf> = [DUP_DIR, REV_DIR].iter().map(|d| root.join(d)).collect();
+    let mut carpetas: Vec<PathBuf> = [DUP_DIR, REV_DIR, ".ordenador"]
+        .iter()
+        .map(|d| root.join(d))
+        .collect();
     carpetas.extend(CATS.iter().map(|c| root.join(c)));
 
     ejecutar_reversion_desde_bitacora(
@@ -227,6 +264,7 @@ fn ejecutar_reversion_descargas(
                 "renombrar",
                 "duplicado_exacto",
                 "cuarentena_vacio",
+                "cuarentena_basura",
             ],
             carpetas_a_podar: &carpetas,
             etiqueta: "Descargas",
@@ -442,6 +480,120 @@ mod tests {
         let res = handle.join().unwrap();
         assert!(res.is_ok());
         assert!(movido);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_descargas_bitacora_no_escribible_detiene_antes_de_mover() {
+        let root = std::env::temp_dir().join(format!("ord_test_bit_err_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fs::write(root.join("importante.pdf"), b"pdf").unwrap();
+        // Bloquear creación de bitácora poniendo un archivo donde debería ir REP_DIR
+        fs::write(root.join(REP_DIR), b"bloqueo").unwrap();
+
+        let res = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Ordenar,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: None,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert!(res.mensaje_error.is_some());
+        assert_eq!(res.cambios, 0);
+        assert!(root.join("importante.pdf").exists());
+        assert!(!root.join(CAT_DOC).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_descargas_cuarentena_basura_anclada_y_fecha_futura() {
+        use std::time::{Duration, SystemTime};
+
+        let root = std::env::temp_dir().join(format!("ord_test_basura_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Sub")).unwrap();
+
+        // Falsos positivos que deben sobrevivir intactos
+        fs::write(root.join("Sub").join("miThumbs.db"), b"keep1").unwrap();
+        fs::write(root.join("Sub").join("x.DS_Store"), b"keep2").unwrap();
+
+        // Thumbs.db viejo (hace 2 horas) y de solo lectura -> debe ir a cuarentena y poderse revertir
+        let thumbs = root.join("Sub").join("Thumbs.db");
+        {
+            let f = fs::File::create(&thumbs).unwrap();
+            use std::io::Write;
+            (&f).write_all(b"old_thumb").unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(7200))
+                .unwrap();
+        }
+        let mut perms = fs::metadata(&thumbs).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&thumbs, perms).unwrap();
+
+        // .DS_Store con fecha futura -> NO debe tocarse
+        let futuro = root.join("Sub").join(".DS_Store");
+        {
+            let f = fs::File::create(&futuro).unwrap();
+            use std::io::Write;
+            (&f).write_all(b"future_ds").unwrap();
+            f.set_modified(SystemTime::now() + Duration::from_secs(7200))
+                .unwrap();
+        }
+
+        let res = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Ordenar,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: None,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert!(res.mensaje_error.is_none());
+        assert_eq!(res.errores, 0);
+        // miThumbs.db y x.DS_Store movidos junto con carpeta Sub a 01_Documentos, pero jamás borrados/cuarentenados
+        assert!(root.join(CAT_DOC).join("Sub").join("miThumbs.db").exists());
+        assert!(root.join(CAT_DOC).join("Sub").join("x.DS_Store").exists());
+        // Fecha futura no se movió a cuarentena
+        assert!(root.join(CAT_DOC).join("Sub").join(".DS_Store").exists());
+        // Thumbs.db viejo salió de Sub y está en .ordenador/cuarentena/<fecha>/Thumbs.db
+        assert!(!root.join(CAT_DOC).join("Sub").join("Thumbs.db").exists());
+        let fecha_hoy = Local::now().format("%Y-%m-%d").to_string();
+        assert!(root
+            .join(".ordenador")
+            .join("cuarentena")
+            .join(&fecha_hoy)
+            .join("Thumbs.db")
+            .exists());
+
+        // Revertir restaura incluso el Thumbs.db desde cuarentena
+        let rev = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Revertir,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: None,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert_eq!(rev.errores, 0);
+        assert!(root.join("Sub").join("Thumbs.db").exists());
+        assert!(!root.join(".ordenador").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

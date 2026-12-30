@@ -117,7 +117,7 @@ pub fn registrar_tarea_programada(nombre: &str, exe_path: &Path, hora: &str) -> 
         .to_string_lossy()
         .to_string();
     let script = r#"
-$acc = New-ScheduledTaskAction -Execute $env:ORD_TASK_EXE -WorkingDirectory $env:ORD_TASK_DIR -Argument '--target descargas --modo auto'
+$acc = New-ScheduledTaskAction -Execute $env:ORD_TASK_EXE -WorkingDirectory $env:ORD_TASK_DIR -Argument '--target descargas --modo ordenar --si --notificar'
 $trg = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Monday -At $env:ORD_TASK_TIME
 $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
 $pri = New-ScheduledTaskPrincipal -UserId ("{0}\{1}" -f $env:USERDOMAIN, $env:USERNAME) -LogonType Interactive -RunLevel Limited
@@ -194,7 +194,7 @@ pub fn registrar_tarea_vigilancia(nombre: &str, exe_path: &Path, root: &Path) ->
         .to_string();
     let root_str = sin_prefijo(root).to_string_lossy().to_string();
     let script = r#"
-$arg = '--target descargas --modo vigilar --root "' + $env:ORD_WATCH_ROOT + '"'
+$arg = '--target descargas --modo vigilar --si --root "' + $env:ORD_WATCH_ROOT + '"'
 $acc = New-ScheduledTaskAction -Execute $env:ORD_TASK_EXE -WorkingDirectory $env:ORD_TASK_DIR -Argument $arg
 $trg = New-ScheduledTaskTrigger -AtLogOn -User ("{0}\{1}" -f $env:USERDOMAIN, $env:USERNAME)
 $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 365) -MultipleInstances IgnoreNew
@@ -223,7 +223,7 @@ pub fn deshabilitar_tarea(nombre: &str) -> Result<(), String> {
 
 pub fn lanzar_vigilante_background(exe_path: &Path, root: &Path) -> Result<(), String> {
     Command::new(sin_prefijo(exe_path))
-        .args(["--target", "descargas", "--modo", "vigilar", "--root"])
+        .args(["--target", "descargas", "--modo", "vigilar", "--si", "--root"])
         .arg(sin_prefijo(root))
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()

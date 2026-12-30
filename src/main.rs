@@ -33,15 +33,8 @@ fn main() {
         adjuntar_consola_si_cli();
 
         let args = cli::CliArgs::parse();
-        if args.target.is_some()
-            || args.root.is_some()
-            || args.sin_drive
-            || args.bitacora.is_some()
-            || args.config.is_some()
-        {
-            let code = cli::ejecutar_cli(args);
-            std::process::exit(code);
-        }
+        let code = cli::ejecutar_cli(args);
+        std::process::exit(code);
     }
 
     let mut viewport = eframe::egui::ViewportBuilder::default()

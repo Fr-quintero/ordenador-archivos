@@ -1,7 +1,7 @@
 mod plan;
 
 use crate::core::bitacora::{
-    escribir_bitacora, listar_bitacoras, ruta_bitacora_unica, RegistroBitacora,
+    listar_bitacoras, ruta_bitacora_unica, EscritorBitacora, RegistroBitacora,
 };
 use crate::core::common::{
     clave_ruta, mover_seguro, mutex_name_for_root, nombre_libre_con_ocupados, MovimientoPlaneado,
@@ -157,9 +157,12 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
         };
     }
 
-    let _drive_guard = match DriveGuard::suspender_si_activo(!opts.sin_drive, on_log) {
-        Ok(g) => g,
+    let bdir = dir_bitacoras(&root);
+    let bpath = ruta_bitacora_unica(&bdir);
+    let mut escritor = match EscritorBitacora::crear(&bpath) {
+        Ok(w) => w,
         Err(err) => {
+            on_log(&format!("ERROR: {}", err));
             return ResumenEjecucion {
                 simulacion: false,
                 cambios: 0,
@@ -174,11 +177,30 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
         }
     };
 
-    let mut log_rows = Vec::new();
+    let _drive_guard = match DriveGuard::suspender_si_activo(!opts.sin_drive, on_log) {
+        Ok(g) => g,
+        Err(err) => {
+            drop(escritor);
+            let _ = fs::remove_file(sys::ruta_larga(&bpath));
+            return ResumenEjecucion {
+                simulacion: false,
+                cambios: 0,
+                errores: 1,
+                segundos: t0.elapsed().as_secs(),
+                bitacora: None,
+                movimientos: vec![],
+                conteo: vec![],
+                sin_clasificar,
+                mensaje_error: Some(err),
+            };
+        }
+    };
+
     let mut mov_reales = Vec::new();
     let mut ok = 0usize;
     let mut err_count = 0usize;
     let mut ocupados = HashSet::new();
+    let mut error_fatal: Option<String> = None;
 
     for item in &plan {
         let fecha = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -187,13 +209,18 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
             .unwrap_or(false);
         if !is_dir && sys::esta_en_uso(&item.origen) {
             on_log(&format!("EN USO (se salta): {}", item.origen.display()));
-            log_rows.push(RegistroBitacora {
+            let reg = RegistroBitacora {
                 fecha,
                 accion: "EN_USO".into(),
                 origen: item.origen.to_string_lossy().to_string(),
                 destino: String::new(),
                 nota: "archivo abierto en otro programa".into(),
-            });
+            };
+            if let Err(e) = escritor.registrar(&reg) {
+                error_fatal = Some(e);
+                err_count += 1;
+                break;
+            }
             err_count += 1;
             continue;
         }
@@ -202,13 +229,18 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
             Ok(d) => d,
             Err(e) => {
                 on_log(&format!("ERROR: {}", e));
-                log_rows.push(RegistroBitacora {
+                let reg = RegistroBitacora {
                     fecha,
                     accion: "ERROR".into(),
                     origen: item.origen.to_string_lossy().to_string(),
                     destino: item.destino.to_string_lossy().to_string(),
                     nota: e.replace(';', ","),
-                });
+                };
+                if let Err(ew) = escritor.registrar(&reg) {
+                    error_fatal = Some(ew);
+                    err_count += 1;
+                    break;
+                }
                 err_count += 1;
                 continue;
             }
@@ -223,13 +255,22 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
                 }
                 let orig_s = item.origen.to_string_lossy().to_string();
                 let dest_s = dest.to_string_lossy().to_string();
-                log_rows.push(RegistroBitacora {
+                let reg = RegistroBitacora {
                     fecha,
                     accion: "MOVER".into(),
                     origen: orig_s,
                     destino: dest_s,
                     nota: nota.clone(),
-                });
+                };
+                if let Err(ew) = escritor.registrar(&reg) {
+                    error_fatal = Some(format!(
+                        "Error registrando en bitácora tras mover '{}': {}",
+                        item.origen.display(),
+                        ew
+                    ));
+                    err_count += 1;
+                    break;
+                }
                 mov_reales.push(MovimientoPlaneado {
                     accion: "MOVER".into(),
                     origen: item
@@ -251,49 +292,53 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
             }
             Err(e) => {
                 on_log(&format!("ERROR: {}", e));
-                log_rows.push(RegistroBitacora {
+                let reg = RegistroBitacora {
                     fecha,
                     accion: "ERROR".into(),
                     origen: item.origen.to_string_lossy().to_string(),
                     destino: item.destino.to_string_lossy().to_string(),
                     nota: e.replace(';', ","),
-                });
+                };
+                if let Err(ew) = escritor.registrar(&reg) {
+                    error_fatal = Some(ew);
+                    err_count += 1;
+                    break;
+                }
                 err_count += 1;
             }
         }
     }
 
-    for sc in &sin_clasificar {
-        log_rows.push(RegistroBitacora {
-            fecha: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-            accion: "SIN_CLASIFICAR".into(),
-            origen: root.join(sc).to_string_lossy().to_string(),
-            destino: String::new(),
-            nota: "se quedo en su lugar".into(),
-        });
+    if error_fatal.is_none() {
+        for sc in &sin_clasificar {
+            let reg = RegistroBitacora {
+                fecha: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+                accion: "SIN_CLASIFICAR".into(),
+                origen: root.join(sc).to_string_lossy().to_string(),
+                destino: String::new(),
+                nota: "se quedo en su lugar".into(),
+            };
+            if let Err(ew) = escritor.registrar(&reg) {
+                error_fatal = Some(ew);
+                err_count += 1;
+                break;
+            }
+        }
     }
-
-    let bdir = dir_bitacoras(&root);
-    let bpath = ruta_bitacora_unica(&bdir);
-    let bitacora_guardada = if escribir_bitacora(&bpath, &log_rows).is_ok() {
-        Some(bpath)
-    } else {
-        None
-    };
 
     ResumenEjecucion {
         simulacion: false,
         cambios: ok,
         errores: err_count,
         segundos: t0.elapsed().as_secs(),
-        bitacora: bitacora_guardada,
+        bitacora: Some(bpath),
         movimientos: mov_reales,
         conteo: vec![
             ("MOVER".into(), ok),
             ("SIN_CLASIFICAR".into(), sin_clasificar.len()),
         ],
         sin_clasificar,
-        mensaje_error: None,
+        mensaje_error: error_fatal,
     }
 }
 
@@ -472,6 +517,34 @@ mod tests {
             .and_then(|s| s.to_str())
             .unwrap();
         assert!(!bit_name.ends_with("_REVERTIDA.csv"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_documentos_bitacora_no_escribible_detiene_antes_de_mover() {
+        let root = std::env::temp_dir().join(format!("ord_test_docs_bit_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fs::write(root.join("Cotizacion_1.xlsx"), b"cot").unwrap();
+        // Bloquear `_Ordenar` poniendo un archivo en su lugar
+        fs::write(root.join("_Ordenar"), b"bloqueo").unwrap();
+
+        let res = ejecutar_documentos(
+            &OpcionesDocumentos {
+                root: root.clone(),
+                modo: ModoDocumentos::Ordenar,
+                sin_drive: true,
+                bitacora_a_revertir: None,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert!(res.mensaje_error.is_some());
+        assert_eq!(res.cambios, 0);
+        assert!(root.join("Cotizacion_1.xlsx").exists());
+        assert!(!root.join("02 COTIZACIONES").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

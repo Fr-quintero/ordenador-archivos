@@ -1,4 +1,4 @@
-use crate::core::bitacora::{listar_bitacoras, RegistroBitacora};
+use crate::core::bitacora::{listar_bitacoras, EscritorBitacora, RegistroBitacora};
 use crate::core::common::{
     clave_ruta, leer_estado_json, mover_seguro, nombre_libre_con_ocupados, MovimientoPlaneado,
 };
@@ -111,7 +111,9 @@ pub(super) fn es_excluida_rel(rel: &str, excluidas: &[String]) -> bool {
         return false;
     }
     let primero = rel.split(['\\', '/']).next().unwrap_or("");
-    if excluidas.iter().any(|e| e.eq_ignore_ascii_case(primero)) {
+    if primero.eq_ignore_ascii_case(".ordenador")
+        || excluidas.iter().any(|e| e.eq_ignore_ascii_case(primero))
+    {
         return true;
     }
     primero.to_ascii_lowercase().starts_with(".tmp.drive")
@@ -205,24 +207,33 @@ pub(super) fn md5_archivo(path: &Path) -> Result<String, String> {
 pub(super) struct Contexto<'a> {
     pub root: &'a Path,
     pub simular: bool,
-    pub log_rows: Vec<RegistroBitacora>,
+    pub bitacora: Option<EscritorBitacora>,
     pub movimientos: Vec<MovimientoPlaneado>,
     pub cuenta: HashMap<String, usize>,
     pub ocupados: HashSet<String>,
     pub desaparecidos: HashSet<String>,
+    pub registros_escritos: usize,
+    pub error_fatal: Option<String>,
     pub on_log: &'a dyn Fn(&str),
 }
 
 impl<'a> Contexto<'a> {
-    pub fn new(root: &'a Path, simular: bool, on_log: &'a dyn Fn(&str)) -> Self {
+    pub fn new(
+        root: &'a Path,
+        simular: bool,
+        bitacora: Option<EscritorBitacora>,
+        on_log: &'a dyn Fn(&str),
+    ) -> Self {
         Self {
             root,
             simular,
-            log_rows: Vec::new(),
+            bitacora,
             movimientos: Vec::new(),
             cuenta: HashMap::new(),
             ocupados: HashSet::new(),
             desaparecidos: HashSet::new(),
+            registros_escritos: 0,
+            error_fatal: None,
             on_log,
         }
     }
@@ -238,14 +249,31 @@ impl<'a> Contexto<'a> {
     }
 
     pub fn anota(&mut self, accion: &str, origen: &str, destino: &str, nota: &str) {
+        if self.error_fatal.is_some() {
+            return;
+        }
         let fecha = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-        self.log_rows.push(RegistroBitacora {
+        let reg = RegistroBitacora {
             fecha,
             accion: accion.to_string(),
             origen: origen.to_string(),
             destino: destino.to_string(),
             nota: nota.to_string(),
-        });
+        };
+
+        if let Some(ref mut writer) = self.bitacora {
+            if let Err(e) = writer.registrar(&reg) {
+                let msg = format!(
+                    "Error escribiendo bitácora tras {} registros ({}): {}",
+                    self.registros_escritos, origen, e
+                );
+                (self.on_log)(&format!("ERROR FATAL: {}", msg));
+                self.error_fatal = Some(msg);
+                return;
+            }
+        }
+
+        self.registros_escritos += 1;
         *self.cuenta.entry(accion.to_string()).or_insert(0) += 1;
 
         if matches!(
@@ -257,6 +285,7 @@ impl<'a> Contexto<'a> {
                 | "renombrar"
                 | "duplicado_exacto"
                 | "cuarentena_vacio"
+                | "cuarentena_basura"
                 | "eliminar_basura"
                 | "podar_carpeta_vacia"
         ) {
@@ -276,6 +305,9 @@ impl<'a> Contexto<'a> {
         accion: &str,
         nota_inicial: &str,
     ) -> Option<PathBuf> {
+        if self.error_fatal.is_some() {
+            return None;
+        }
         let src_key = clave_ruta(src);
         if self.desaparecidos.contains(&src_key) || !sys::ruta_larga(src).exists() {
             return None;

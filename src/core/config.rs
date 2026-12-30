@@ -10,6 +10,10 @@ pub struct ReglaRegex {
     pub categoria: String,
 }
 
+fn default_antiguedad_basura_minutos() -> u64 {
+    10
+}
+
 fn default_vigilar_debounce_seg() -> u64 {
     5
 }
@@ -28,7 +32,11 @@ pub struct ConfigDescargas {
     pub ext_media: Vec<String>,
     pub ext_code: Vec<String>,
     pub limite_duplicados_mb: u64,
-    pub dias_basura_minutos: u64,
+    #[serde(
+        default = "default_antiguedad_basura_minutos",
+        alias = "dias_basura_minutos"
+    )]
+    pub antiguedad_basura_minutos: u64,
     #[serde(default = "default_vigilar_debounce_seg")]
     pub vigilar_debounce_seg: u64,
     #[serde(default = "default_vigilar_omitir_drive")]
@@ -58,6 +66,7 @@ impl Default for ConfigDescargas {
                 "_Reporte_Reorganizacion".into(),
                 "_Duplicados_exactos".into(),
                 "_Para_Revisar".into(),
+                ".ordenador".into(),
             ],
             ext_doc: [
                 ".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".csv",
@@ -98,7 +107,7 @@ impl Default for ConfigDescargas {
             .map(String::from)
             .collect(),
             limite_duplicados_mb: 60,
-            dias_basura_minutos: 10,
+            antiguedad_basura_minutos: default_antiguedad_basura_minutos(),
             vigilar_debounce_seg: default_vigilar_debounce_seg(),
             vigilar_omitir_drive: default_vigilar_omitir_drive(),
         }
@@ -311,6 +320,25 @@ mod tests {
         let loaded = cargar_config_estricto(&cfg_path).unwrap();
         assert!(loaded.documentos.no_tocar.contains(&"MiCarpetaPrivada".to_string()));
         assert_eq!(loaded.descargas.limite_duplicados_mb, 60);
+
+        // Migración desde nombre antiguo `dias_basura_minutos`
+        let old_json = serde_json::json!({
+            "descargas": {
+                "excluidas": [],
+                "ext_doc": [],
+                "ext_soft": [],
+                "ext_iso": [],
+                "ext_zip": [],
+                "ext_media": [],
+                "ext_code": [],
+                "limite_duplicados_mb": 60,
+                "dias_basura_minutos": 25
+            },
+            "documentos": ConfigDocumentos::default()
+        });
+        fs::write(&cfg_path, old_json.to_string()).unwrap();
+        let migrated = cargar_config_estricto(&cfg_path).unwrap();
+        assert_eq!(migrated.descargas.antiguedad_basura_minutos, 25);
 
         let _ = fs::remove_dir_all(&dir);
     }

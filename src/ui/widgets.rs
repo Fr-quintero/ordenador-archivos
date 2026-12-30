@@ -142,7 +142,10 @@ pub fn render_progreso_o_resumen(
             .show(ui, |ui| {
                 ui.colored_label(TEXT_ERR, format!("Error: {}", err));
             });
-        return AccionPostResumen::Ninguna;
+        if res.cambios == 0 && res.bitacora.is_none() && res.movimientos.is_empty() {
+            return AccionPostResumen::Ninguna;
+        }
+        ui.add_space(6.0);
     }
 
     let mut accion = AccionPostResumen::Ninguna;

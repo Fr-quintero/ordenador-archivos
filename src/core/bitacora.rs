@@ -28,24 +28,53 @@ pub fn ruta_bitacora_unica(dir: &Path) -> PathBuf {
     nombre_libre(&base).unwrap_or(base)
 }
 
-pub fn escribir_bitacora(path: &Path, registros: &[RegistroBitacora]) -> Result<(), String> {
-    if let Some(padre) = path.parent() {
-        fs::create_dir_all(sys::ruta_larga(padre))
-            .map_err(|e| format!("No se pudo crear carpeta de bitácoras: {}", e))?;
-    }
-    let file = fs::File::create(sys::ruta_larga(path))
-        .map_err(|e| format!("No se pudo crear bitácora '{}': {}", path.display(), e))?;
-    let mut writer = csv::WriterBuilder::new()
-        .delimiter(b';')
-        .from_writer(file);
-    for reg in registros {
+/// Escritor incremental de bitácora CSV con flush por operación.
+pub struct EscritorBitacora {
+    path: PathBuf,
+    writer: csv::Writer<fs::File>,
+    registros: usize,
+}
+
+impl EscritorBitacora {
+    /// Crea la bitácora, escribe la cabecera y verifica que el archivo es escribible.
+    pub fn crear(path: &Path) -> Result<Self, String> {
+        if let Some(padre) = path.parent() {
+            fs::create_dir_all(sys::ruta_larga(padre))
+                .map_err(|e| format!("No se pudo crear carpeta de bitácoras: {}", e))?;
+        }
+        let file = fs::File::create(sys::ruta_larga(path))
+            .map_err(|e| format!("No se pudo crear bitácora '{}': {}", path.display(), e))?;
+        let mut writer = csv::WriterBuilder::new()
+            .delimiter(b';')
+            .has_headers(false)
+            .from_writer(file);
         writer
+            .write_record(["fecha", "accion", "origen", "destino", "nota"])
+            .map_err(|e| format!("No se pudo escribir cabecera CSV: {}", e))?;
+        writer
+            .flush()
+            .map_err(|e| format!("No se pudo inicializar bitácora '{}': {}", path.display(), e))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            writer,
+            registros: 0,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn registrar(&mut self, reg: &RegistroBitacora) -> Result<(), String> {
+        self.writer
             .serialize(reg)
             .map_err(|e| format!("Error escribiendo registro CSV: {}", e))?;
+        self.writer
+            .flush()
+            .map_err(|e| format!("Error haciendo flush de CSV '{}': {}", self.path.display(), e))?;
+        self.registros += 1;
+        Ok(())
     }
-    writer
-        .flush()
-        .map_err(|e| format!("Error cerrando CSV: {}", e))
 }
 
 pub fn leer_bitacora(path: &Path) -> Result<Vec<RegistroBitacora>, String> {
@@ -110,13 +139,47 @@ mod tests {
             nota: "ext:.txt".into(),
         }];
 
-        escribir_bitacora(&csv_path, &rows).unwrap();
+        let mut esc = EscritorBitacora::crear(&csv_path).unwrap();
+        for r in &rows {
+            esc.registrar(r).unwrap();
+        }
+        drop(esc);
         let leidas = leer_bitacora(&csv_path).unwrap();
         assert_eq!(leidas, rows);
 
         let list = listar_bitacoras(&dir);
         assert_eq!(list.len(), 1);
         assert!(!list[0].revertida);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_escritor_incremental_y_error_si_bloqueada() {
+        let dir = std::env::temp_dir().join(format!("ord_test_inc_csv_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Bloqueo: la carpeta padre es un archivo
+        let padre_archivo = dir.join("no_es_dir");
+        fs::write(&padre_archivo, b"x").unwrap();
+        assert!(EscritorBitacora::crear(&padre_archivo.join("bitacora.csv")).is_err());
+
+        // Incremental flush verificable inmediatamente
+        let csv_path = dir.join("bitacora_20261230_130000.csv");
+        let mut esc = EscritorBitacora::crear(&csv_path).unwrap();
+        esc.registrar(&RegistroBitacora {
+            fecha: "2026-12-30T13:00:00".into(),
+            accion: "clasificar".into(),
+            origen: "a.pdf".into(),
+            destino: r"01_Documentos\a.pdf".into(),
+            nota: String::new(),
+        })
+        .unwrap();
+        // Leer mientras `esc` sigue abierto
+        let leidas = leer_bitacora(&csv_path).unwrap();
+        assert_eq!(leidas.len(), 1);
+        assert_eq!(leidas[0].origen, "a.pdf");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -9,9 +9,45 @@ use crate::sys;
 use regex::Regex;
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+fn leer_hasta_llenar_o_eof(f: &mut File, buf: &mut [u8]) -> Result<usize, std::io::Error> {
+    let mut total = 0;
+    while total < buf.len() {
+        let n = f.read(&mut buf[total..])?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+    Ok(total)
+}
+
+/// Verifica que dos archivos tengan exactamente el mismo tamaño y los mismos bytes en streaming.
+pub(super) fn archivos_identicos_por_contenido(a: &Path, b: &Path) -> Result<bool, String> {
+    let mut fa = File::open(sys::ruta_larga(a)).map_err(|e| e.to_string())?;
+    let mut fb = File::open(sys::ruta_larga(b)).map_err(|e| e.to_string())?;
+    let ma = fa.metadata().map_err(|e| e.to_string())?;
+    let mb = fb.metadata().map_err(|e| e.to_string())?;
+    if ma.len() != mb.len() {
+        return Ok(false);
+    }
+    let mut ba = vec![0u8; 64 * 1024];
+    let mut bb = vec![0u8; 64 * 1024];
+    loop {
+        let na = leer_hasta_llenar_o_eof(&mut fa, &mut ba).map_err(|e| e.to_string())?;
+        let nb = leer_hasta_llenar_o_eof(&mut fb, &mut bb).map_err(|e| e.to_string())?;
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
 
 pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas) {
     if ctx.error_fatal.is_some() {
@@ -74,7 +110,8 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                         .then_with(|| a.name.len().cmp(&b.name.len()))
                         .then_with(|| a.name.cmp(&b.name))
                 });
-                let keep_norm = normaliza(&file_stem_str(&lista[0].path));
+                let keep_path = lista[0].path.clone();
+                let keep_norm = normaliza(&file_stem_str(&keep_path));
                 for m in lista.into_iter().skip(1) {
                     if ctx.error_fatal.is_some() {
                         return;
@@ -82,9 +119,41 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                     if normaliza(&file_stem_str(&m.path)) == keep_norm
                         && sys::ruta_larga(&m.path).exists()
                     {
-                        let rel = rel_path(ctx.root, &m.path);
-                        let dst = ctx.root.join(DUP_DIR).join(&rel);
-                        ctx.trae(&m.path, &dst, "duplicado_exacto", "");
+                        match archivos_identicos_por_contenido(&keep_path, &m.path) {
+                            Ok(true) => {
+                                let rel = rel_path(ctx.root, &m.path);
+                                let dst = ctx.root.join(DUP_DIR).join(&rel);
+                                ctx.trae(&m.path, &dst, "duplicado_exacto", "");
+                            }
+                            Ok(false) => {
+                                let rel = rel_path(ctx.root, &m.path);
+                                ctx.anota(
+                                    "ERROR_duplicado_diferente",
+                                    &rel,
+                                    "",
+                                    "contenido distinto tras hash MD5, se conserva",
+                                );
+                                (ctx.on_log)(&format!(
+                                    "AVISO: contenido distinto tras hash en {}, se conserva",
+                                    m.path.display()
+                                ));
+                            }
+                            Err(e) => {
+                                let rel = rel_path(ctx.root, &m.path);
+                                ctx.anota(
+                                    "ERROR_comparacion_duplicado",
+                                    &rel,
+                                    "",
+                                    &e,
+                                );
+                                (ctx.on_log)(&format!(
+                                    "Error comparando contenido de {} y {}: {}",
+                                    keep_path.display(),
+                                    m.path.display(),
+                                    e
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -249,5 +318,33 @@ pub(super) fn podar_carpetas_vacias(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
         if !algo {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_archivos_identicos_por_contenido_detecta_diferencia_tardia() {
+        let base = std::env::temp_dir().join(format!("ord_cmp_bytes_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let p1 = base.join("a.bin");
+        let p2 = base.join("b.bin");
+        let p3 = base.join("c.bin");
+
+        let mut datos_a = vec![b'X'; 150_000];
+        let datos_b = datos_a.clone();
+        fs::write(&p1, &datos_a).unwrap();
+        fs::write(&p2, &datos_b).unwrap();
+        assert!(archivos_identicos_por_contenido(&p1, &p2).unwrap());
+
+        datos_a[140_000] = b'Y';
+        fs::write(&p3, &datos_a).unwrap();
+        assert!(!archivos_identicos_por_contenido(&p1, &p3).unwrap());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

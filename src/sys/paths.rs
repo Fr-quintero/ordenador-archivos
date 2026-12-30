@@ -164,9 +164,34 @@ pub fn esta_en_uso(path: &Path) -> bool {
     }
 }
 
-/// Abre una carpeta o archivo con el Explorador de Windows.
+/// Devuelve la ruta del directorio de Windows usando `GetWindowsDirectoryW`.
+pub fn carpeta_windows() -> PathBuf {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetWindowsDirectoryW(lpbuffer: *mut u16, usize: u32) -> u32;
+        }
+        use std::os::windows::ffi::OsStringExt;
+        let mut buf = [0u16; 260];
+        let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) };
+        if len > 0 && (len as usize) < buf.len() {
+            return PathBuf::from(std::ffi::OsString::from_wide(&buf[..len as usize]));
+        }
+        if len as usize >= buf.len() {
+            let mut dyn_buf = vec![0u16; len as usize + 1];
+            let len2 = unsafe { GetWindowsDirectoryW(dyn_buf.as_mut_ptr(), dyn_buf.len() as u32) };
+            if len2 > 0 && (len2 as usize) < dyn_buf.len() {
+                return PathBuf::from(std::ffi::OsString::from_wide(&dyn_buf[..len2 as usize]));
+            }
+        }
+    }
+    PathBuf::from(r"C:\Windows")
+}
+
+/// Abre una carpeta o archivo con el Explorador de Windows usando ruta absoluta del sistema.
 pub fn abrir_en_explorador(path: &Path) -> std::io::Result<()> {
-    Command::new("explorer.exe")
+    Command::new(carpeta_windows().join("explorer.exe"))
         .arg(sin_prefijo(path))
         .spawn()
         .map(|_| ())
@@ -240,5 +265,12 @@ mod tests {
         let pref = ruta_larga(&larga);
         assert!(pref.to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(sin_prefijo(&pref), larga);
+    }
+
+    #[test]
+    fn test_carpeta_windows_existe_y_tiene_system32() {
+        let win = carpeta_windows();
+        assert!(win.is_absolute());
+        assert!(win.join("System32").is_dir());
     }
 }

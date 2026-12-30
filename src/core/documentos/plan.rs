@@ -1,5 +1,5 @@
-use crate::core::common::es_descarga_en_curso;
-use crate::core::config::ConfigDocumentos;
+use crate::core::common::{canonicalizar_raiz, confinar_en_raiz, es_descarga_en_curso};
+use crate::core::config::{validar_config_documentos, ConfigDocumentos};
 use crate::sys;
 use regex::Regex;
 use std::collections::HashMap;
@@ -12,7 +12,13 @@ pub(super) struct ItemPlan {
     pub motivo: String,
 }
 
-pub(super) fn calcular_plan(root: &Path, cfg: &ConfigDocumentos) -> (Vec<ItemPlan>, Vec<String>) {
+pub(super) fn calcular_plan(
+    root: &Path,
+    cfg: &ConfigDocumentos,
+) -> Result<(Vec<ItemPlan>, Vec<String>), String> {
+    validar_config_documentos(cfg)?;
+    let root_canon = canonicalizar_raiz(root)?;
+
     let mut plan = Vec::new();
     let mut sin_clasificar = Vec::new();
 
@@ -21,16 +27,20 @@ pub(super) fn calcular_plan(root: &Path, cfg: &ConfigDocumentos) -> (Vec<ItemPla
         .iter()
         .map(|(k, v)| (k.to_lowercase(), v.clone()))
         .collect();
-    let reglas_nombre: Vec<(Regex, &str)> = cfg
-        .reglas_nombre
-        .iter()
-        .filter_map(|r| Regex::new(&r.patron).ok().map(|re| (re, r.categoria.as_str())))
-        .collect();
+    let mut reglas_nombre: Vec<(Regex, &str)> = Vec::with_capacity(cfg.reglas_nombre.len());
+    for (idx, r) in cfg.reglas_nombre.iter().enumerate() {
+        let re = Regex::new(&r.patron).map_err(|e| {
+            format!(
+                "Regex inválida en regla '{}' (índice {}, categoría '{}'): {}",
+                r.patron, idx, r.categoria, e
+            )
+        })?;
+        reglas_nombre.push((re, r.categoria.as_str()));
+    }
     let todas_categorias: Vec<&str> = cfg.categorias.values().map(String::as_str).collect();
 
-    let Ok(entries) = fs::read_dir(sys::ruta_larga(root)) else {
-        return (plan, sin_clasificar);
-    };
+    let entries = fs::read_dir(sys::ruta_larga(root))
+        .map_err(|e| format!("No se pudo leer carpeta '{}': {}", root.display(), e))?;
 
     for ent in entries.flatten() {
         let full = sys::sin_prefijo(&ent.path());
@@ -87,9 +97,12 @@ pub(super) fn calcular_plan(root: &Path, cfg: &ConfigDocumentos) -> (Vec<ItemPla
         }
 
         if let Some(rel) = dest_rel {
+            let dest = root.join(&rel);
+            let etiqueta = format!("regla '{}' ({})", motivo, name);
+            confinar_en_raiz(&root_canon, &dest, &etiqueta)?;
             plan.push(ItemPlan {
                 origen: full,
-                destino: root.join(rel),
+                destino: dest,
                 motivo,
             });
         } else {
@@ -105,5 +118,5 @@ pub(super) fn calcular_plan(root: &Path, cfg: &ConfigDocumentos) -> (Vec<ItemPla
     });
     sin_clasificar.sort();
 
-    (plan, sin_clasificar)
+    Ok((plan, sin_clasificar))
 }

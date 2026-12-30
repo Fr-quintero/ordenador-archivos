@@ -7,7 +7,7 @@ mod widgets;
 use crate::core::bitacora::{leer_bitacora, listar_bitacoras, ArchivoBitacora, RegistroBitacora};
 use crate::core::common::ResumenEjecucion;
 use crate::core::config::{
-    cargar_config_o_default, config_path_default, guardar_config, AppConfig,
+    cargar_config_si_existe, config_path_default, guardar_config, AppConfig,
 };
 use crate::core::descargas::{
     ejecutar_descargas, obtener_estado_descargas, vigilancia_activa, EstadoDescargas,
@@ -58,6 +58,8 @@ enum MensajeAux {
         info_tarea: InfoTarea,
         info_tarea_vigilancia: InfoTarea,
         vigilancia_activa: bool,
+        config_cargada: Option<Box<AppConfig>>,
+        config_error: Option<String>,
     },
     Aviso {
         mensaje: String,
@@ -73,6 +75,7 @@ pub struct OrdenadorApp {
     pub estado_json_descargas: PathBuf,
     pub config_path: PathBuf,
     pub config: AppConfig,
+    pub config_error: Option<String>,
     pub sin_drive: bool,
 
     pub drive_abierto: bool,
@@ -109,7 +112,11 @@ impl OrdenadorApp {
         let ruta_documentos = sys::carpeta_documentos();
         let estado_json_descargas = estado_json_default();
         let config_path = config_path_default();
-        let config = cargar_config_o_default(Some(&config_path));
+        let (config, config_error) = match cargar_config_si_existe(Some(&config_path)) {
+            Ok(c) => (c, None),
+            Err(e) => (AppConfig::default(), Some(e)),
+        };
+        let aviso_inicial = config_error.as_ref().map(|e| (e.clone(), true));
 
         let mut app = Self {
             pestana: Pestana::Descargas,
@@ -118,6 +125,7 @@ impl OrdenadorApp {
             estado_json_descargas,
             config_path,
             config,
+            config_error,
             sin_drive: false,
             drive_abierto: false,
             info_tarea: InfoTarea {
@@ -153,7 +161,7 @@ impl OrdenadorApp {
             ultimo_resumen_desc: None,
             ultimo_resumen_docs: None,
             filtro_movimientos: String::new(),
-            aviso_ui: None,
+            aviso_ui: aviso_inicial,
             bit_origen: OrigenBitacora::Descargas,
             bit_lista: Vec::new(),
             bit_seleccionada: None,
@@ -170,7 +178,13 @@ impl OrdenadorApp {
         if self.refrescando {
             return;
         }
-        self.config = cargar_config_o_default(Some(&self.config_path));
+        let (cfg_opt, mut cfg_err) = match cargar_config_si_existe(Some(&self.config_path)) {
+            Ok(c) => {
+                self.config = c.clone();
+                (Some(c), None)
+            }
+            Err(e) => (None, Some(e)),
+        };
         self.refrescando = true;
         let ruta_desc = self.ruta_descargas.clone();
         let ruta_docs = self.ruta_documentos.clone();
@@ -181,7 +195,20 @@ impl OrdenadorApp {
 
         thread::spawn(move || {
             let est_descargas = obtener_estado_descargas(&ruta_desc, Some(&estado_json));
-            let est_documentos = obtener_estado_documentos_con_config(&ruta_docs, &cfg_docs);
+            let est_documentos = match obtener_estado_documentos_con_config(&ruta_docs, &cfg_docs) {
+                Ok(e) => e,
+                Err(err) => {
+                    if cfg_err.is_none() {
+                        cfg_err = Some(err);
+                    }
+                    EstadoDocumentos {
+                        pendientes_clasificar: 0,
+                        sin_clasificar: 0,
+                        ultima_bitacora: None,
+                        ultima_revertible: None,
+                    }
+                }
+            };
             let drive_abierto = drive::esta_abierto();
             let info_tarea = sys::consultar_tarea_programada(NOMBRE_TAREA);
             let info_tarea_vigilancia = sys::consultar_tarea_programada(NOMBRE_TAREA_VIGILANCIA);
@@ -193,6 +220,8 @@ impl OrdenadorApp {
                 info_tarea,
                 info_tarea_vigilancia,
                 vigilancia_activa: vig_activa,
+                config_cargada: cfg_opt.map(Box::new),
+                config_error: cfg_err,
             });
         });
     }
@@ -247,8 +276,17 @@ impl OrdenadorApp {
         }
     }
 
-    pub fn iniciar_descargas(&mut self, modo: ModoDescargas, bitacora: Option<PathBuf>) {
+    pub fn iniciar_descargas(
+        &mut self,
+        modo: ModoDescargas,
+        bitacora: Option<PathBuf>,
+        confirmar_sin_hash: bool,
+    ) {
         if self.trabajando {
+            return;
+        }
+        if let Some(err) = &self.config_error {
+            self.aviso_ui = Some((err.clone(), true));
             return;
         }
         self.trabajando = true;
@@ -265,6 +303,7 @@ impl OrdenadorApp {
             origen_corrida: "manual".into(),
             estado_path: Some(self.estado_json_descargas.clone()),
             bitacora_a_revertir: bitacora,
+            confirmar_sin_hash,
             config: Some(self.config.descargas.clone()),
         };
 
@@ -279,8 +318,17 @@ impl OrdenadorApp {
         });
     }
 
-    pub fn iniciar_documentos(&mut self, modo: ModoDocumentos, bitacora: Option<PathBuf>) {
+    pub fn iniciar_documentos(
+        &mut self,
+        modo: ModoDocumentos,
+        bitacora: Option<PathBuf>,
+        confirmar_sin_hash: bool,
+    ) {
         if self.trabajando {
+            return;
+        }
+        if let Some(err) = &self.config_error {
+            self.aviso_ui = Some((err.clone(), true));
             return;
         }
         self.trabajando = true;
@@ -295,6 +343,7 @@ impl OrdenadorApp {
             modo,
             sin_drive: self.sin_drive,
             bitacora_a_revertir: bitacora,
+            confirmar_sin_hash,
             config: Some(self.config.documentos.clone()),
         };
 
@@ -350,6 +399,8 @@ impl OrdenadorApp {
                     info_tarea,
                     info_tarea_vigilancia,
                     vigilancia_activa,
+                    config_cargada,
+                    config_error,
                 } => {
                     self.est_descargas = *est_descargas;
                     self.est_documentos = *est_documentos;
@@ -357,6 +408,13 @@ impl OrdenadorApp {
                     self.info_tarea = info_tarea;
                     self.info_tarea_vigilancia = info_tarea_vigilancia;
                     self.vigilancia_activa = vigilancia_activa;
+                    if let Some(c) = config_cargada {
+                        self.config = *c;
+                    }
+                    self.config_error = config_error.clone();
+                    if let Some(err) = config_error {
+                        self.aviso_ui = Some((err, true));
+                    }
                 }
                 MensajeAux::Aviso {
                     mensaje,

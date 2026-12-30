@@ -1,5 +1,8 @@
 use crate::core::bitacora::{leer_bitacora, listar_bitacoras, RegistroBitacora};
-use crate::core::common::{mover_seguro, MovimientoPlaneado, ResumenEjecucion};
+use crate::core::common::{
+    canonicalizar_raiz, confinar_en_raiz, md5_archivo_exacto, mover_seguro,
+    validar_relativa_segura, MovimientoPlaneado, ResumenEjecucion,
+};
 use crate::core::drive::DriveGuard;
 use crate::sys;
 use std::fs;
@@ -43,18 +46,53 @@ pub struct ParamsReversion<'a> {
     pub dir_bitacoras: &'a Path,
     pub bitacora_a_revertir: Option<&'a PathBuf>,
     pub sin_drive: bool,
+    pub confirmar_sin_hash: bool,
     pub acciones_revertibles: &'a [&'a str],
     pub carpetas_a_podar: &'a [PathBuf],
     pub etiqueta: &'a str,
     pub msg_sin_bitacora: &'a str,
 }
 
-/// Motor unificado de reversión para Descargas y Documentos.
+fn resolver_confinado(root_canon: &Path, raw: &str, campo: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(raw);
+    let cand = if p.is_absolute() {
+        p
+    } else {
+        validar_relativa_segura(raw, campo)?;
+        root_canon.join(raw)
+    };
+    confinar_en_raiz(root_canon, &cand, campo)
+}
+
+fn error_reversion(
+    t0: Instant,
+    bitacora: Option<PathBuf>,
+    msg: String,
+) -> ResumenEjecucion {
+    ResumenEjecucion {
+        simulacion: false,
+        cambios: 0,
+        errores: 1,
+        segundos: t0.elapsed().as_secs(),
+        bitacora,
+        movimientos: vec![],
+        conteo: vec![],
+        sin_clasificar: vec![],
+        mensaje_error: Some(msg),
+    }
+}
+
+/// Motor unificado de reversión para Descargas y Documentos con validación de confinamiento e identidad.
 pub fn ejecutar_reversion_desde_bitacora(
     params: &ParamsReversion<'_>,
     t0: Instant,
     on_log: &dyn Fn(&str),
 ) -> ResumenEjecucion {
+    let root_canon = match canonicalizar_raiz(params.root) {
+        Ok(r) => r,
+        Err(e) => return error_reversion(t0, None, e),
+    };
+
     let bitacora = match params.bitacora_a_revertir {
         Some(p) => Some(p.clone()),
         None => listar_bitacoras(params.dir_bitacoras)
@@ -64,34 +102,12 @@ pub fn ejecutar_reversion_desde_bitacora(
     };
 
     let Some(bit_path) = bitacora else {
-        return ResumenEjecucion {
-            simulacion: false,
-            cambios: 0,
-            errores: 1,
-            segundos: t0.elapsed().as_secs(),
-            bitacora: None,
-            movimientos: vec![],
-            conteo: vec![],
-            sin_clasificar: vec![],
-            mensaje_error: Some(params.msg_sin_bitacora.into()),
-        };
+        return error_reversion(t0, None, params.msg_sin_bitacora.into());
     };
 
     let filas = match leer_bitacora(&bit_path) {
         Ok(f) => f,
-        Err(e) => {
-            return ResumenEjecucion {
-                simulacion: false,
-                cambios: 0,
-                errores: 1,
-                segundos: t0.elapsed().as_secs(),
-                bitacora: Some(bit_path),
-                movimientos: vec![],
-                conteo: vec![],
-                sin_clasificar: vec![],
-                mensaje_error: Some(e),
-            };
-        }
+        Err(e) => return error_reversion(t0, Some(bit_path), e),
     };
 
     let mut mov_filas: Vec<RegistroBitacora> = filas
@@ -104,26 +120,57 @@ pub fn ejecutar_reversion_desde_bitacora(
         .collect();
     mov_filas.reverse();
 
+    // Validar primero que TODAS las rutas origen/destino de la bitácora estén confinadas bajo root_canon.
+    let mut plan_rutas: Vec<(PathBuf, PathBuf, &RegistroBitacora)> = Vec::with_capacity(mov_filas.len());
+    let mut sin_hash: Vec<String> = Vec::new();
+    for (idx, f) in mov_filas.iter().enumerate() {
+        let src_act = match resolver_confinado(&root_canon, &f.destino, &format!("bitacora[{}].destino", idx)) {
+            Ok(p) => p,
+            Err(e) => {
+                on_log(&format!("ERROR: {}", e));
+                return error_reversion(
+                    t0,
+                    Some(bit_path),
+                    format!("Bitácora rechazada por ruta fuera de la raíz: {}", e),
+                );
+            }
+        };
+        let dst_orig = match resolver_confinado(&root_canon, &f.origen, &format!("bitacora[{}].origen", idx)) {
+            Ok(p) => p,
+            Err(e) => {
+                on_log(&format!("ERROR: {}", e));
+                return error_reversion(
+                    t0,
+                    Some(bit_path),
+                    format!("Bitácora rechazada por ruta fuera de la raíz: {}", e),
+                );
+            }
+        };
+        if f.tamano.is_none() && f.hash_md5.is_empty() {
+            sin_hash.push(format!("{} -> {}", f.destino, f.origen));
+        }
+        plan_rutas.push((src_act, dst_orig, f));
+    }
+
+    if !sin_hash.is_empty() && !params.confirmar_sin_hash {
+        let muestra = sin_hash.iter().take(10).cloned().collect::<Vec<_>>().join(" | ");
+        let msg = format!(
+            "Bitácora antigua sin hash de verificación ({} elementos: {}). Confirma expresamente la reversión antes de mover archivos.",
+            sin_hash.len(),
+            muestra
+        );
+        on_log(&msg);
+        return error_reversion(t0, Some(bit_path), msg);
+    }
+
     let _drive_guard = match DriveGuard::suspender_si_activo(!params.sin_drive, on_log) {
         Ok(g) => g,
-        Err(err) => {
-            return ResumenEjecucion {
-                simulacion: false,
-                cambios: 0,
-                errores: 1,
-                segundos: t0.elapsed().as_secs(),
-                bitacora: Some(bit_path),
-                movimientos: vec![],
-                conteo: vec![],
-                sin_clasificar: vec![],
-                mensaje_error: Some(err),
-            };
-        }
+        Err(err) => return error_reversion(t0, Some(bit_path), err),
     };
 
     on_log(&format!(
         "Revirtiendo {} movimientos de {} ({})...",
-        mov_filas.len(),
+        plan_rutas.len(),
         params.etiqueta,
         bit_path.display()
     ));
@@ -132,31 +179,51 @@ pub fn ejecutar_reversion_desde_bitacora(
     let mut ok = 0usize;
     let mut errs = 0usize;
 
-    for f in &mov_filas {
-        let p_dst = PathBuf::from(&f.destino);
-        let p_ori = PathBuf::from(&f.origen);
-        let src_act = if p_dst.is_absolute() {
-            p_dst
-        } else {
-            params.root.join(&f.destino)
-        };
-        let dst_orig = if p_ori.is_absolute() {
-            p_ori
-        } else {
-            params.root.join(&f.origen)
-        };
-
-        if !sys::ruta_larga(&src_act).exists() {
+    for (src_act, dst_orig, f) in &plan_rutas {
+        if !sys::ruta_larga(src_act).exists() {
             on_log(&format!("Falta destino (se omite): {}", src_act.display()));
             errs += 1;
             continue;
         }
-        if sys::ruta_larga(&dst_orig).exists() {
+        if sys::ruta_larga(dst_orig).exists() {
             on_log(&format!("Ya existe origen (se omite): {}", dst_orig.display()));
             errs += 1;
             continue;
         }
-        match mover_seguro(&src_act, &dst_orig) {
+
+        // Verificar identidad si la bitácora registró tamaño y hash
+        if let (Some(exp_len), false) = (f.tamano, f.hash_md5.is_empty()) {
+            let is_dir = fs::symlink_metadata(sys::ruta_larga(src_act))
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            if is_dir {
+                on_log(&format!(
+                    "Identidad no coincide (esperaba archivo, hay carpeta): {}",
+                    src_act.display()
+                ));
+                errs += 1;
+                continue;
+            }
+            match md5_archivo_exacto(src_act) {
+                Ok((act_len, act_hash)) => {
+                    if act_len != exp_len || act_hash != f.hash_md5 {
+                        on_log(&format!(
+                            "Identidad no coincide (archivo modificado o sustituido, se omite): {}",
+                            src_act.display()
+                        ));
+                        errs += 1;
+                        continue;
+                    }
+                }
+                Err(e) => {
+                    on_log(&format!("No se pudo verificar identidad de '{}': {}", src_act.display(), e));
+                    errs += 1;
+                    continue;
+                }
+            }
+        }
+
+        match mover_seguro(src_act, dst_orig) {
             Ok(()) => {
                 movs.push(MovimientoPlaneado {
                     accion: "REVERTIR".into(),

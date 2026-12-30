@@ -4,8 +4,8 @@ use crate::core::bitacora::{
     listar_bitacoras, ruta_bitacora_unica, EscritorBitacora, RegistroBitacora,
 };
 use crate::core::common::{
-    clave_ruta, mover_seguro_libre, mutex_name_for_root, nombre_libre_con_ocupados,
-    MovimientoPlaneado, ResumenEjecucion,
+    clave_ruta, md5_archivo_exacto, mover_seguro_libre, mutex_name_for_root,
+    nombre_libre_con_ocupados, MovimientoPlaneado, ResumenEjecucion,
 };
 use crate::core::config::ConfigDocumentos;
 use crate::core::drive::DriveGuard;
@@ -31,6 +31,7 @@ pub struct OpcionesDocumentos {
     pub modo: ModoDocumentos,
     pub sin_drive: bool,
     pub bitacora_a_revertir: Option<PathBuf>,
+    pub confirmar_sin_hash: bool,
     pub config: Option<ConfigDocumentos>,
 }
 
@@ -46,8 +47,15 @@ pub fn dir_bitacoras(root: &Path) -> PathBuf {
     root.join("_Ordenar").join("bitacoras")
 }
 
-pub fn obtener_estado_documentos_con_config(root: &Path, cfg: &ConfigDocumentos) -> EstadoDocumentos {
-    let (plan, sin_clasificar) = calcular_plan(root, cfg);
+pub fn obtener_estado_documentos_con_config(
+    root: &Path,
+    cfg: &ConfigDocumentos,
+) -> Result<EstadoDocumentos, String> {
+    let (plan, sin_clasificar) = if sys::ruta_larga(root).exists() {
+        calcular_plan(root, cfg)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let bit_dir = dir_bitacoras(root);
     let bitacoras = listar_bitacoras(&bit_dir);
     let ultima_bitacora = bitacoras.first().map(|b| b.path.clone());
@@ -56,17 +64,24 @@ pub fn obtener_estado_documentos_con_config(root: &Path, cfg: &ConfigDocumentos)
         .find(|b| !b.revertida)
         .map(|b| b.path.clone());
 
-    EstadoDocumentos {
+    Ok(EstadoDocumentos {
         pendientes_clasificar: plan.len(),
         sin_clasificar: sin_clasificar.len(),
         ultima_bitacora,
         ultima_revertible,
-    }
+    })
 }
 
 #[allow(dead_code)]
 pub fn obtener_estado_documentos(root: &Path) -> EstadoDocumentos {
-    obtener_estado_documentos_con_config(root, &ConfigDocumentos::default())
+    obtener_estado_documentos_con_config(root, &ConfigDocumentos::default()).unwrap_or(
+        EstadoDocumentos {
+            pendientes_clasificar: 0,
+            sin_clasificar: 0,
+            ultima_bitacora: None,
+            ultima_revertible: None,
+        },
+    )
 }
 
 pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> ResumenEjecucion {
@@ -110,7 +125,23 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
 
     let simular = opts.modo == ModoDocumentos::Simular;
     on_log("Analizando elementos en Documentos (carpetas protegidas intactas)...");
-    let (plan, sin_clasificar) = calcular_plan(&root, &cfg);
+    let (plan, sin_clasificar) = match calcular_plan(&root, &cfg) {
+        Ok(p) => p,
+        Err(err) => {
+            on_log(&format!("ERROR: {}", err));
+            return ResumenEjecucion {
+                simulacion: simular,
+                cambios: 0,
+                errores: 1,
+                segundos: t0.elapsed().as_secs(),
+                bitacora: None,
+                movimientos: vec![],
+                conteo: vec![],
+                sin_clasificar: vec![],
+                mensaje_error: Some(err),
+            };
+        }
+    };
 
     let mut ocupados_sim = HashSet::new();
     let movimientos: Vec<MovimientoPlaneado> = plan
@@ -215,6 +246,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
                 origen: item.origen.to_string_lossy().to_string(),
                 destino: String::new(),
                 nota: "archivo abierto en otro programa".into(),
+                tamano: None,
+                hash_md5: String::new(),
             };
             if let Err(e) = escritor.registrar(&reg) {
                 error_fatal = Some(e);
@@ -224,6 +257,33 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
             err_count += 1;
             continue;
         }
+
+        let (tamano, hash_md5) = if is_dir {
+            (None, "DIR".to_string())
+        } else {
+            match md5_archivo_exacto(&item.origen) {
+                Ok((sz, h)) => (Some(sz), h),
+                Err(e) => {
+                    on_log(&format!("ERROR: {}", e));
+                    let reg = RegistroBitacora {
+                        fecha,
+                        accion: "ERROR".into(),
+                        origen: item.origen.to_string_lossy().to_string(),
+                        destino: item.destino.to_string_lossy().to_string(),
+                        nota: e.replace(';', ","),
+                        tamano: None,
+                        hash_md5: String::new(),
+                    };
+                    if let Err(ew) = escritor.registrar(&reg) {
+                        error_fatal = Some(ew);
+                        err_count += 1;
+                        break;
+                    }
+                    err_count += 1;
+                    continue;
+                }
+            }
+        };
 
         match mover_seguro_libre(&item.origen, &item.destino, Some(&ocupados)) {
             Ok(dest) => {
@@ -240,6 +300,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
                     origen: orig_s,
                     destino: dest_s,
                     nota: nota.clone(),
+                    tamano,
+                    hash_md5,
                 };
                 if let Err(ew) = escritor.registrar(&reg) {
                     error_fatal = Some(format!(
@@ -277,6 +339,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
                     origen: item.origen.to_string_lossy().to_string(),
                     destino: item.destino.to_string_lossy().to_string(),
                     nota: e.replace(';', ","),
+                    tamano: None,
+                    hash_md5: String::new(),
                 };
                 if let Err(ew) = escritor.registrar(&reg) {
                     error_fatal = Some(ew);
@@ -296,6 +360,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
                 origen: root.join(sc).to_string_lossy().to_string(),
                 destino: String::new(),
                 nota: "se quedo en su lugar".into(),
+                tamano: None,
+                hash_md5: String::new(),
             };
             if let Err(ew) = escritor.registrar(&reg) {
                 error_fatal = Some(ew);
@@ -336,6 +402,7 @@ fn ejecutar_reversion(
             dir_bitacoras: &bdir,
             bitacora_a_revertir: opts.bitacora_a_revertir.as_ref(),
             sin_drive: opts.sin_drive,
+            confirmar_sin_hash: opts.confirmar_sin_hash,
             acciones_revertibles: &["MOVER"],
             carpetas_a_podar: &carpetas,
             etiqueta: "Documentos",
@@ -369,6 +436,7 @@ mod tests {
                 modo: ModoDocumentos::Simular,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -384,6 +452,7 @@ mod tests {
                 modo: ModoDocumentos::Ordenar,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -402,6 +471,7 @@ mod tests {
                 modo: ModoDocumentos::Revertir,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -438,6 +508,7 @@ mod tests {
                 modo: ModoDocumentos::Ordenar,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -468,6 +539,7 @@ mod tests {
                 modo: ModoDocumentos::Ordenar,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -483,6 +555,7 @@ mod tests {
                 modo: ModoDocumentos::Revertir,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -516,6 +589,7 @@ mod tests {
                 modo: ModoDocumentos::Ordenar,
                 sin_drive: true,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -524,6 +598,37 @@ mod tests {
         assert_eq!(res.cambios, 0);
         assert!(root.join("Cotizacion_1.xlsx").exists());
         assert!(!root.join("02 COTIZACIONES").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_documentos_regex_invalida_avisa_y_no_organiza() {
+        let root = std::env::temp_dir().join(format!("ord_test_docs_re_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Cotizacion_1.xlsx"), b"cot").unwrap();
+
+        let mut cfg = ConfigDocumentos::default();
+        cfg.reglas_nombre.push(crate::core::config::ReglaRegex {
+            patron: "[roto".into(),
+            categoria: "COT".into(),
+        });
+
+        let res = ejecutar_documentos(
+            &OpcionesDocumentos {
+                root: root.clone(),
+                modo: ModoDocumentos::Ordenar,
+                sin_drive: true,
+                bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
+                config: Some(cfg),
+            },
+            &|_| {},
+        );
+        assert!(res.mensaje_error.is_some());
+        assert_eq!(res.cambios, 0);
+        assert!(root.join("Cotizacion_1.xlsx").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

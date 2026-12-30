@@ -45,11 +45,11 @@ pub fn ui_bitacoras(app: &mut OrdenadorApp, ui: &mut egui::Ui) {
                 match app.bit_origen {
                     OrigenBitacora::Descargas => {
                         app.pestana = Pestana::Descargas;
-                        app.iniciar_descargas(ModoDescargas::Revertir, Some(sel.clone()));
+                        app.iniciar_descargas(ModoDescargas::Revertir, Some(sel.clone()), false);
                     }
                     OrigenBitacora::Documentos => {
                         app.pestana = Pestana::Documentos;
-                        app.iniciar_documentos(ModoDocumentos::Revertir, Some(sel.clone()));
+                        app.iniciar_documentos(ModoDocumentos::Revertir, Some(sel.clone()), false);
                     }
                 }
             }

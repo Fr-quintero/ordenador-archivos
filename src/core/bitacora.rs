@@ -12,6 +12,10 @@ pub struct RegistroBitacora {
     pub origen: String,
     pub destino: String,
     pub nota: String,
+    #[serde(default)]
+    pub tamano: Option<u64>,
+    #[serde(default)]
+    pub hash_md5: String,
 }
 
 #[derive(Debug, Clone)]
@@ -49,7 +53,9 @@ impl EscritorBitacora {
             .has_headers(false)
             .from_writer(file);
         writer
-            .write_record(["fecha", "accion", "origen", "destino", "nota"])
+            .write_record([
+                "fecha", "accion", "origen", "destino", "nota", "tamano", "hash_md5",
+            ])
             .map_err(|e| format!("No se pudo escribir cabecera CSV: {}", e))?;
         writer
             .flush()
@@ -137,6 +143,8 @@ mod tests {
             origen: r"C:\Users\demo\Documents\a.txt".into(),
             destino: r"C:\Users\demo\Documents\11 SISTEMAS Y SCRIPTS\a.txt".into(),
             nota: "ext:.txt".into(),
+            tamano: Some(12),
+            hash_md5: "abc123".into(),
         }];
 
         let mut esc = EscritorBitacora::crear(&csv_path).unwrap();
@@ -174,12 +182,35 @@ mod tests {
             origen: "a.pdf".into(),
             destino: r"01_Documentos\a.pdf".into(),
             nota: String::new(),
+            tamano: Some(4),
+            hash_md5: "deadbeef".into(),
         })
         .unwrap();
         // Leer mientras `esc` sigue abierto
         let leidas = leer_bitacora(&csv_path).unwrap();
         assert_eq!(leidas.len(), 1);
         assert_eq!(leidas[0].origen, "a.pdf");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_leer_bitacora_legacy_5_columnas() {
+        let dir = std::env::temp_dir().join(format!("ord_test_csv_old_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let csv_path = dir.join("bitacora_20261215_090000.csv");
+        fs::write(
+            &csv_path,
+            "fecha;accion;origen;destino;nota\n2026-12-15T09:00:00;MOVER;a.txt;01_Documentos\\a.txt;plan\n",
+        )
+        .unwrap();
+
+        let filas = leer_bitacora(&csv_path).unwrap();
+        assert_eq!(filas.len(), 1);
+        assert_eq!(filas[0].tamano, None);
+        assert!(filas[0].hash_md5.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

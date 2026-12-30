@@ -1,8 +1,14 @@
+use crate::core::common::validar_relativa_segura;
 use crate::sys;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CFG_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReglaRegex {
@@ -274,33 +280,128 @@ pub fn config_path_default() -> PathBuf {
     local.join("OrdenadorArchivos").join("config.json")
 }
 
-/// Carga la configuración desde `path` si existe, o devuelve los valores por defecto.
-pub fn cargar_config_o_default(path: Option<&Path>) -> AppConfig {
+pub fn validar_config_descargas(cfg: &ConfigDescargas) -> Result<(), String> {
+    for exc in &cfg.excluidas {
+        if exc.contains('\\') || exc.contains('/') {
+            return Err(format!(
+                "Carpeta excluida inválida en descargas.excluidas (solo nombre de carpeta): '{}'",
+                exc
+            ));
+        }
+        validar_relativa_segura(exc, "descargas.excluidas")?;
+    }
+    Ok(())
+}
+
+pub fn validar_config_documentos(cfg: &ConfigDocumentos) -> Result<(), String> {
+    for (cod, dir) in &cfg.categorias {
+        validar_relativa_segura(dir, &format!("documentos.categorias['{}']", cod))?;
+    }
+
+    for (nombre, rel) in &cfg.plan_fijo {
+        validar_relativa_segura(rel, &format!("documentos.plan_fijo['{}']", nombre))?;
+    }
+
+    for (idx, regla) in cfg.reglas_nombre.iter().enumerate() {
+        Regex::new(&regla.patron).map_err(|e| {
+            format!(
+                "Regex inválida en documentos.reglas_nombre[{}] ('{}', categoría '{}'): {}",
+                idx, regla.patron, regla.categoria, e
+            )
+        })?;
+        if !cfg.categorias.contains_key(&regla.categoria) {
+            return Err(format!(
+                "Categoría desconocida '{}' en documentos.reglas_nombre[{}] ('{}')",
+                regla.categoria, idx, regla.patron
+            ));
+        }
+    }
+
+    for (ext, cod) in &cfg.reglas_ext {
+        if !cfg.categorias.contains_key(cod) {
+            return Err(format!(
+                "Categoría desconocida '{}' en documentos.reglas_ext['{}']",
+                cod, ext
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn validar_config(cfg: &AppConfig) -> Result<(), String> {
+    validar_config_descargas(&cfg.descargas)?;
+    validar_config_documentos(&cfg.documentos)
+}
+
+/// Carga la configuración desde `path` si existe, validándola; si está corrupta o es inválida retorna error visible.
+pub fn cargar_config_si_existe(path: Option<&Path>) -> Result<AppConfig, String> {
     let p = path.map(PathBuf::from).unwrap_or_else(config_path_default);
-    let Ok(raw) = fs::read_to_string(sys::ruta_larga(&p)) else {
-        return AppConfig::default();
-    };
-    let clean = raw.trim_start_matches('\u{feff}');
-    serde_json::from_str::<AppConfig>(clean).unwrap_or_default()
+    if !sys::ruta_larga(&p).exists() {
+        return Ok(AppConfig::default());
+    }
+    cargar_config_estricto(&p)
 }
 
 pub fn cargar_config_estricto(path: &Path) -> Result<AppConfig, String> {
     let raw = fs::read_to_string(sys::ruta_larga(path))
-        .map_err(|e| format!("No se pudo leer '{}': {}", path.display(), e))?;
+        .map_err(|e| format!("No se pudo leer configuración '{}': {}", path.display(), e))?;
     let clean = raw.trim_start_matches('\u{feff}');
-    serde_json::from_str::<AppConfig>(clean)
-        .map_err(|e| format!("JSON inválido en '{}': {}", path.display(), e))
+    let cfg = serde_json::from_str::<AppConfig>(clean)
+        .map_err(|e| format!("JSON inválido en '{}': {}", path.display(), e))?;
+    validar_config(&cfg).map_err(|e| format!("Configuración inválida en '{}': {}", path.display(), e))?;
+    Ok(cfg)
 }
 
+/// Guarda `config.json` de forma atómica (temporal + flush/sync + reemplazo) preservando el anterior si falla.
 pub fn guardar_config(path: &Path, cfg: &AppConfig) -> Result<(), String> {
-    if let Some(padre) = path.parent() {
-        fs::create_dir_all(sys::ruta_larga(padre))
-            .map_err(|e| format!("No se pudo crear carpeta de configuración: {}", e))?;
-    }
+    validar_config(cfg)?;
+    let padre = path
+        .parent()
+        .ok_or_else(|| format!("Ruta de configuración sin carpeta padre: {}", path.display()))?;
+    fs::create_dir_all(sys::ruta_larga(padre))
+        .map_err(|e| format!("No se pudo crear carpeta de configuración: {}", e))?;
+
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Error serializando config.json: {}", e))?;
-    fs::write(sys::ruta_larga(path), json)
-        .map_err(|e| format!("Error guardando config.json: {}", e))
+
+    let pid = std::process::id();
+    let mut tmp_opt: Option<(PathBuf, fs::File)> = None;
+    for _ in 0..100 {
+        let seq = CFG_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let cand = padre.join(format!(".config_tmp_{}_{}.json", pid, seq));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(sys::ruta_larga(&cand))
+        {
+            Ok(f) => {
+                tmp_opt = Some((cand, f));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("No se pudo crear temporal de config: {}", e)),
+        }
+    }
+    let (tmp_path, mut tmp_file) =
+        tmp_opt.ok_or_else(|| "Sin nombre temporal libre para config.json".to_string())?;
+
+    let write_res = tmp_file
+        .write_all(json.as_bytes())
+        .and_then(|_| tmp_file.flush())
+        .and_then(|_| tmp_file.sync_all());
+    drop(tmp_file);
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(sys::ruta_larga(&tmp_path));
+        return Err(format!("Error escribiendo temporal de config.json: {}", e));
+    }
+
+    if let Err(e) = sys::reemplazar_atomico(&tmp_path, path) {
+        let _ = fs::remove_file(sys::ruta_larga(&tmp_path));
+        return Err(format!("Error reemplazando config.json: {}", e));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -339,6 +440,32 @@ mod tests {
         fs::write(&cfg_path, old_json.to_string()).unwrap();
         let migrated = cargar_config_estricto(&cfg_path).unwrap();
         assert_eq!(migrated.descargas.antiguedad_basura_minutos, 25);
+
+        // Rechaza rutas con .. o absolutas, y regex inválidas
+        let mut cfg_bad_rel = AppConfig::default();
+        cfg_bad_rel
+            .documentos
+            .plan_fijo
+            .insert("mal".into(), r"..\afuera".into());
+        assert!(validar_config(&cfg_bad_rel).is_err());
+
+        let mut cfg_bad_abs = AppConfig::default();
+        cfg_bad_abs
+            .documentos
+            .categorias
+            .insert("BAD".into(), r"C:\Windows\Temp".into());
+        assert!(validar_config(&cfg_bad_abs).is_err());
+
+        let mut cfg_bad_re = AppConfig::default();
+        cfg_bad_re.documentos.reglas_nombre.push(ReglaRegex {
+            patron: "[sin_cerrar".into(),
+            categoria: "COT".into(),
+        });
+        assert!(validar_config(&cfg_bad_re).is_err());
+
+        // Config corrupta produce error visible en cargar_config_si_existe
+        fs::write(&cfg_path, "{json roto").unwrap();
+        assert!(cargar_config_si_existe(Some(&cfg_path)).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

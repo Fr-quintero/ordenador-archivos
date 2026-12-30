@@ -4,8 +4,11 @@ mod mantenimiento;
 mod watcher;
 
 use crate::core::bitacora::{ruta_bitacora_unica, EscritorBitacora};
-use crate::core::common::{guardar_estado_json, mutex_name_for_root, EstadoJson, ResumenEjecucion};
-use crate::core::config::ConfigDescargas;
+use crate::core::common::{
+    canonicalizar_raiz, confinar_en_raiz, guardar_estado_json, mutex_name_for_root, EstadoJson,
+    ResumenEjecucion,
+};
+use crate::core::config::{validar_config_descargas, ConfigDescargas};
 use crate::core::drive::DriveGuard;
 use crate::core::reversion::{ejecutar_reversion_desde_bitacora, ParamsReversion};
 use crate::sys;
@@ -51,6 +54,7 @@ pub struct OpcionesDescargas {
     pub origen_corrida: String, // "manual" | "automático" | "vigilancia"
     pub estado_path: Option<PathBuf>,
     pub bitacora_a_revertir: Option<PathBuf>,
+    pub confirmar_sin_hash: bool,
     pub config: Option<ConfigDescargas>,
 }
 
@@ -88,8 +92,58 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
     }
 
     let cfg = opts.config.clone().unwrap_or_default();
+    if let Err(err) = validar_config_descargas(&cfg) {
+        on_log(&format!("ERROR: {}", err));
+        return ResumenEjecucion {
+            simulacion: opts.modo == ModoDescargas::Simular,
+            cambios: 0,
+            errores: 1,
+            segundos: t0.elapsed().as_secs(),
+            bitacora: None,
+            movimientos: vec![],
+            conteo: vec![],
+            sin_clasificar: vec![],
+            mensaje_error: Some(err),
+        };
+    }
+
     if opts.modo == ModoDescargas::Revertir {
         return ejecutar_reversion_descargas(&root, opts, t0, on_log);
+    }
+
+    let root_canon = match canonicalizar_raiz(&root) {
+        Ok(r) => r,
+        Err(err) => {
+            return ResumenEjecucion {
+                simulacion: opts.modo == ModoDescargas::Simular,
+                cambios: 0,
+                errores: 1,
+                segundos: t0.elapsed().as_secs(),
+                bitacora: None,
+                movimientos: vec![],
+                conteo: vec![],
+                sin_clasificar: vec![],
+                mensaje_error: Some(err),
+            };
+        }
+    };
+
+    for fijo in [CATS, &[REP_DIR, DUP_DIR, REV_DIR, ".ordenador"]].concat() {
+        let p = root.join(fijo);
+        if let Err(err) = confinar_en_raiz(&root_canon, &p, "descargas.carpeta_sistema") {
+            on_log(&format!("ERROR: {}", err));
+            return ResumenEjecucion {
+                simulacion: opts.modo == ModoDescargas::Simular,
+                cambios: 0,
+                errores: 1,
+                segundos: t0.elapsed().as_secs(),
+                bitacora: None,
+                movimientos: vec![],
+                conteo: vec![],
+                sin_clasificar: vec![],
+                mensaje_error: Some(err),
+            };
+        }
     }
 
     let simular = opts.modo == ModoDescargas::Simular;
@@ -145,7 +199,7 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         }
     }
 
-    let mut ctx = Contexto::new(&root, simular, escritor, on_log);
+    let mut ctx = Contexto::new(&root, root_canon, simular, escritor, on_log);
 
     limpiar_basura_y_vacios(&mut ctx, &cfg);
     clasificar_raiz(&mut ctx, &cfg);
@@ -256,6 +310,7 @@ fn ejecutar_reversion_descargas(
             dir_bitacoras: &rep_dir,
             bitacora_a_revertir: opts.bitacora_a_revertir.as_ref(),
             sin_drive: opts.sin_drive,
+            confirmar_sin_hash: opts.confirmar_sin_hash,
             acciones_revertibles: &[
                 "clasificar",
                 "clasificar_carpeta",
@@ -299,6 +354,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -315,6 +371,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -348,6 +405,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -377,6 +435,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -406,6 +465,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -422,6 +482,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -502,6 +563,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -557,6 +619,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -587,6 +650,7 @@ mod tests {
                 origen_corrida: "manual".into(),
                 estado_path: None,
                 bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
                 config: None,
             },
             &|_| {},
@@ -594,6 +658,75 @@ mod tests {
         assert_eq!(rev.errores, 0);
         assert!(root.join("Sub").join("Thumbs.db").exists());
         assert!(!root.join(".ordenador").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_reversion_rechaza_csv_manipulado_y_archivo_sustituido() {
+        let root = std::env::temp_dir().join(format!("ord_test_rev_sec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fs::write(root.join("doc1.pdf"), b"contenido_original").unwrap();
+        let ord = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Ordenar,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert_eq!(ord.errores, 0);
+
+        // 1. Sustituir archivo movido en su destino -> reversión NO debe mover el sustituto
+        let dst = root.join(CAT_DOC).join("PDF").join("doc1.pdf");
+        fs::write(&dst, b"contenido_sustituto_diferente").unwrap();
+        let rev_sub = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Revertir,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: ord.bitacora.clone(),
+                confirmar_sin_hash: false,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert_eq!(rev_sub.cambios, 0);
+        assert!(rev_sub.errores >= 1);
+        assert!(!root.join("doc1.pdf").exists());
+        assert!(dst.exists());
+
+        // 2. CSV manipulado con ruta fuera de la raíz -> rechazado
+        let bad_csv = root.join(REP_DIR).join("bitacora_manipulada.csv");
+        fs::write(
+            &bad_csv,
+            "fecha;accion;origen;destino;nota;tamano;hash_md5\n2026-12-30T12:00:00;clasificar;..\\..\\afuera.txt;01_Documentos\\PDF\\doc1.pdf;;;\n",
+        )
+        .unwrap();
+        let rev_bad = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Revertir,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: Some(bad_csv),
+                confirmar_sin_hash: true,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert!(rev_bad.mensaje_error.is_some());
+        assert_eq!(rev_bad.cambios, 0);
 
         let _ = fs::remove_dir_all(&root);
     }

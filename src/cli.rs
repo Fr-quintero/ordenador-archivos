@@ -1,4 +1,4 @@
-use crate::core::config::{cargar_config_estricto, cargar_config_o_default};
+use crate::core::config::{cargar_config_estricto, cargar_config_si_existe};
 use crate::core::descargas::{
     ejecutar_descargas, vigilar_descargas, ModoDescargas, OpcionesDescargas, OpcionesVigilancia,
 };
@@ -108,7 +108,13 @@ pub fn ejecutar_cli(args: CliArgs) -> i32 {
                 return 2;
             }
         },
-        None => cargar_config_o_default(None),
+        None => match cargar_config_si_existe(None) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                return 2;
+            }
+        },
     };
 
     match target {
@@ -158,6 +164,7 @@ pub fn ejecutar_cli(args: CliArgs) -> i32 {
                     },
                     estado_path: Some(estado_json_default()),
                     bitacora_a_revertir: args.bitacora,
+                    confirmar_sin_hash: args.si,
                     config: Some(cfg.descargas),
                 },
                 &|msg| println!("{}", msg),
@@ -220,6 +227,7 @@ pub fn ejecutar_cli(args: CliArgs) -> i32 {
                     modo,
                     sin_drive: args.sin_drive,
                     bitacora_a_revertir: args.bitacora,
+                    confirmar_sin_hash: args.si,
                     config: Some(cfg.documentos),
                 },
                 &|msg| println!("{}", msg),
@@ -315,5 +323,31 @@ mod tests {
             "inventado",
         ]);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_cli_config_corrupta_avisa_y_no_organiza() {
+        let root = std::env::temp_dir().join(format!("ord_test_cli_cfg_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.pdf"), b"pdf").unwrap();
+        let bad_cfg = root.join("bad_config.json");
+        fs::write(&bad_cfg, "{no_es_json").unwrap();
+
+        let code = ejecutar_cli(CliArgs {
+            target: Some(TargetCli::Descargas),
+            modo: ModoCli::Ordenar,
+            root: Some(root.clone()),
+            sin_drive: true,
+            si: true,
+            notificar: false,
+            bitacora: None,
+            config: Some(bad_cfg),
+        });
+        assert_eq!(code, 2);
+        assert!(root.join("a.pdf").exists());
+        assert!(!root.join("01_Documentos").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

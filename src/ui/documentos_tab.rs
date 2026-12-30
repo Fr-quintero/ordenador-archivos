@@ -80,28 +80,36 @@ pub fn ui_documentos(app: &mut OrdenadorApp, ui: &mut egui::Ui) {
     });
 
     ui.add_space(10.0);
+    let bloqueo_cfg = app.config_error.is_some();
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(!app.trabajando, egui::Button::new("Vista previa (Simular)"))
+            .add_enabled(
+                !app.trabajando && !bloqueo_cfg,
+                egui::Button::new("Vista previa (Simular)"),
+            )
             .clicked()
         {
-            app.iniciar_documentos(ModoDocumentos::Simular, None);
+            app.iniciar_documentos(ModoDocumentos::Simular, None, false);
         }
 
         let btn_ord = egui::Button::new(
             egui::RichText::new("Ordenar Documentos ahora").color(Color32::WHITE),
         )
         .fill(ACCENT_GREEN);
-        if ui.add_enabled(!app.trabajando, btn_ord).clicked() {
-            app.iniciar_documentos(ModoDocumentos::Ordenar, None);
+        if ui
+            .add_enabled(!app.trabajando && !bloqueo_cfg, btn_ord)
+            .clicked()
+        {
+            app.iniciar_documentos(ModoDocumentos::Ordenar, None, false);
         }
 
-        let puede_revertir = !app.trabajando && app.est_documentos.ultima_revertible.is_some();
+        let puede_revertir =
+            !app.trabajando && !bloqueo_cfg && app.est_documentos.ultima_revertible.is_some();
         if ui
             .add_enabled(puede_revertir, egui::Button::new("Deshacer última"))
             .clicked()
         {
-            app.iniciar_documentos(ModoDocumentos::Revertir, None);
+            app.iniciar_documentos(ModoDocumentos::Revertir, None, false);
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -179,10 +187,25 @@ pub fn ui_documentos(app: &mut OrdenadorApp, ui: &mut egui::Ui) {
         },
     );
 
+    if let Some(res_ref) = &resumen {
+        if let Some(err) = &res_ref.mensaje_error {
+            if err.contains("Bitácora antigua sin hash") {
+                ui.add_space(6.0);
+                if ui
+                    .button("Confirmar reversión de bitácora antigua (sin hash)")
+                    .clicked()
+                {
+                    let bit = res_ref.bitacora.clone();
+                    app.iniciar_documentos(ModoDocumentos::Revertir, bit, true);
+                }
+            }
+        }
+    }
+
     match accion {
         AccionPostResumen::Ninguna => {}
         AccionPostResumen::AplicarCambios => {
-            app.iniciar_documentos(ModoDocumentos::Ordenar, None);
+            app.iniciar_documentos(ModoDocumentos::Ordenar, None, false);
         }
         AccionPostResumen::VerBitacora(bp) => {
             app.bit_origen = OrigenBitacora::Documentos;

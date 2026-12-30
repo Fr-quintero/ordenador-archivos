@@ -1,6 +1,7 @@
 use crate::core::bitacora::{listar_bitacoras, EscritorBitacora, RegistroBitacora};
 use crate::core::common::{
-    clave_ruta, leer_estado_json, mover_seguro_libre, nombre_libre_con_ocupados, MovimientoPlaneado,
+    clave_ruta, confinar_en_raiz, leer_estado_json, md5_archivo_exacto, mover_seguro_libre,
+    nombre_libre_con_ocupados, MovimientoPlaneado,
 };
 use crate::core::descargas::{CAT_CODE, CAT_DOC, CAT_MEDIA, CAT_SOFT, CAT_ZIP, REP_DIR};
 use crate::sys;
@@ -206,6 +207,7 @@ pub(super) fn md5_archivo(path: &Path) -> Result<String, String> {
 
 pub(super) struct Contexto<'a> {
     pub root: &'a Path,
+    pub root_canon: PathBuf,
     pub simular: bool,
     pub bitacora: Option<EscritorBitacora>,
     pub movimientos: Vec<MovimientoPlaneado>,
@@ -220,12 +222,14 @@ pub(super) struct Contexto<'a> {
 impl<'a> Contexto<'a> {
     pub fn new(
         root: &'a Path,
+        root_canon: PathBuf,
         simular: bool,
         bitacora: Option<EscritorBitacora>,
         on_log: &'a dyn Fn(&str),
     ) -> Self {
         Self {
             root,
+            root_canon,
             simular,
             bitacora,
             movimientos: Vec::new(),
@@ -248,7 +252,15 @@ impl<'a> Contexto<'a> {
         sys::ruta_larga(p).exists()
     }
 
-    pub fn anota(&mut self, accion: &str, origen: &str, destino: &str, nota: &str) {
+    pub fn anota_con_identidad(
+        &mut self,
+        accion: &str,
+        origen: &str,
+        destino: &str,
+        nota: &str,
+        tamano: Option<u64>,
+        hash_md5: String,
+    ) {
         if self.error_fatal.is_some() {
             return;
         }
@@ -259,6 +271,8 @@ impl<'a> Contexto<'a> {
             origen: origen.to_string(),
             destino: destino.to_string(),
             nota: nota.to_string(),
+            tamano,
+            hash_md5,
         };
 
         if let Some(ref mut writer) = self.bitacora {
@@ -298,6 +312,10 @@ impl<'a> Contexto<'a> {
         }
     }
 
+    pub fn anota(&mut self, accion: &str, origen: &str, destino: &str, nota: &str) {
+        self.anota_con_identidad(accion, origen, destino, nota, None, String::new());
+    }
+
     pub fn trae(
         &mut self,
         src: &Path,
@@ -320,6 +338,34 @@ impl<'a> Contexto<'a> {
             self.anota("omitido_en_uso", &rel_s, "", "abierto en otro programa");
             return None;
         }
+
+        if let Err(err) = confinar_en_raiz(&self.root_canon, dst_completo, "descargas.destino") {
+            let rel_s = rel_path(self.root, src);
+            let rel_d = rel_path(self.root, dst_completo);
+            self.anota("ERROR_ruta_fuera_raiz", &rel_s, &rel_d, &err);
+            (self.on_log)(&format!("ERROR: {}", err));
+            return None;
+        }
+
+        let (tamano, hash_md5) = if !self.simular {
+            if is_dir {
+                (None, "DIR".to_string())
+            } else {
+                match md5_archivo_exacto(src) {
+                    Ok((sz, h)) => (Some(sz), h),
+                    Err(err) => {
+                        let rel_s = rel_path(self.root, src);
+                        let rel_d = rel_path(self.root, dst_completo);
+                        self.anota("ERROR_leer_hash", &rel_s, &rel_d, &err);
+                        (self.on_log)(&format!("ERROR: {}", err));
+                        return None;
+                    }
+                }
+            }
+        } else {
+            (None, String::new())
+        };
+
         let dst = if !self.simular {
             match mover_seguro_libre(src, dst_completo, Some(&self.ocupados)) {
                 Ok(d) => d,
@@ -348,7 +394,7 @@ impl<'a> Contexto<'a> {
         let rel_s = rel_path(self.root, src);
         let rel_d = rel_path(self.root, &dst);
 
-        self.anota(accion, &rel_s, &rel_d, &nota);
+        self.anota_con_identidad(accion, &rel_s, &rel_d, &nota, tamano, hash_md5);
         self.ocupados.insert(clave_ruta(&dst));
         self.desaparecidos.insert(src_key);
         Some(dst)

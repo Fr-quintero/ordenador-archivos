@@ -203,6 +203,29 @@ pub fn rename_sin_sobrescribir(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Reemplaza `dst` por `tmp` de forma atómica (`MOVEFILE_REPLACE_EXISTING`) para guardado seguro de config.
+pub fn reemplazar_atomico(tmp: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
+
+    let tmp_w: Vec<u16> = ruta_larga(tmp)
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = ruta_larga(dst)
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let ok = unsafe { MoveFileExW(tmp_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

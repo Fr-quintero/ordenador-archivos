@@ -129,6 +129,7 @@ pub fn vigilar_descargas(opts: &OpcionesVigilancia, on_log: &dyn Fn(&str)) -> Re
                             origen_corrida: "vigilancia".into(),
                             estado_path: opts.estado_path.clone(),
                             bitacora_a_revertir: None,
+                            confirmar_sin_hash: false,
                             config: Some(cfg.clone()),
                         },
                         on_log,

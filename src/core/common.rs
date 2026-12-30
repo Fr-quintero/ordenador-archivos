@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +43,159 @@ pub struct ResumenEjecucion {
 /// Clave normalizada para comparar rutas sin distinguir mayúsculas/minúsculas en Windows.
 pub fn clave_ruta(p: &Path) -> String {
     sys::normalizar_raiz(p).to_string_lossy().to_lowercase()
+}
+
+/// Verifica que una ruta relativa de configuración o bitácora no sea absoluta ni contenga `..`.
+pub fn validar_relativa_segura(rel: &str, contexto: &str) -> Result<PathBuf, String> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty() || trimmed == "." {
+        return Err(format!("Ruta vacía o inválida en {}", contexto));
+    }
+    if trimmed.starts_with('\\') || trimmed.starts_with('/') {
+        return Err(format!(
+            "Ruta fuera de la raíz (no puede iniciar con barra) en {}: '{}'",
+            contexto, rel
+        ));
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute() {
+        return Err(format!(
+            "Ruta absoluta rechazada en {}: '{}'",
+            contexto, rel
+        ));
+    }
+    for comp in p.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir => {
+                return Err(format!(
+                    "Ruta con prefijo o raíz rechazada en {}: '{}'",
+                    contexto, rel
+                ));
+            }
+            Component::ParentDir => {
+                return Err(format!(
+                    "Ruta con '..' rechazada en {}: '{}'",
+                    contexto, rel
+                ));
+            }
+            Component::CurDir | Component::Normal(_) => {}
+        }
+    }
+    Ok(p.to_path_buf())
+}
+
+fn componentes_norm(p: &Path) -> Vec<String> {
+    sys::normalizar_raiz(p)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect()
+}
+
+pub fn ruta_es_bajo_raiz(root_canon: &Path, candidate_canon: &Path) -> bool {
+    let rc = componentes_norm(root_canon);
+    let cc = componentes_norm(candidate_canon);
+    !rc.is_empty() && cc.len() >= rc.len() && cc[..rc.len()] == rc[..]
+}
+
+/// Canonicaliza la carpeta raíz comprobando que existe y no es un archivo.
+pub fn canonicalizar_raiz(root: &Path) -> Result<PathBuf, String> {
+    let canon = fs::canonicalize(sys::ruta_larga(root))
+        .map_err(|e| format!("No se pudo resolver la carpeta raíz '{}': {}", root.display(), e))?;
+    Ok(sys::sin_prefijo(&canon))
+}
+
+/// Verifica que `target` (ya sea existente o por crear) quede estrictamente bajo `root_canon`
+/// y que ningún ancestro intermedio sea un enlace/reparse point que escape de la raíz.
+pub fn confinar_en_raiz(root_canon: &Path, target: &Path, contexto: &str) -> Result<PathBuf, String> {
+    for comp in target.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(format!(
+                "Ruta con '..' rechazada en {}: '{}'",
+                contexto,
+                target.display()
+            ));
+        }
+    }
+
+    // Buscar el ancestro existente más profundo y comprobar ausencia de reparse points en la cadena.
+    let mut cur = Some(target);
+    let mut cola: Vec<std::ffi::OsString> = Vec::new();
+    let mut ancestro_existente: Option<PathBuf> = None;
+
+    while let Some(p) = cur {
+        let lp = sys::ruta_larga(p);
+        if lp.exists() {
+            if sys::es_reparse_point(p) {
+                return Err(format!(
+                    "Ruta rechazada en {}: '{}' apunta a un enlace o reparse point.",
+                    contexto,
+                    p.display()
+                ));
+            }
+            ancestro_existente = Some(p.to_path_buf());
+            break;
+        }
+        if let Some(name) = p.file_name() {
+            cola.push(name.to_os_string());
+        }
+        cur = p.parent();
+    }
+
+    let Some(anc) = ancestro_existente else {
+        return Err(format!(
+            "Ruta sin ancestro existente bajo raíz en {}: '{}'",
+            contexto,
+            target.display()
+        ));
+    };
+
+    // Comprobar que ningún ancestro desde `anc` hasta `root_canon` sea reparse point.
+    let anc_canon = fs::canonicalize(sys::ruta_larga(&anc)).map_err(|e| {
+        format!(
+            "No se pudo canonicalizar '{}' en {}: {}",
+            anc.display(),
+            contexto,
+            e
+        )
+    })?;
+    let anc_clean = sys::sin_prefijo(&anc_canon);
+    if !ruta_es_bajo_raiz(root_canon, &anc_clean) {
+        return Err(format!(
+            "Ruta fuera de la raíz permitida en {}: '{}' resuelve a '{}' (fuera de '{}')",
+            contexto,
+            target.display(),
+            anc_clean.display(),
+            root_canon.display()
+        ));
+    }
+
+    // También comprobar ancestros intermedios entre root y anc por si hubiera un reparse point interno.
+    let mut check = anc.as_path();
+    let root_depth = componentes_norm(root_canon).len();
+    while componentes_norm(check).len() > root_depth {
+        if let Ok(c_can) = fs::canonicalize(sys::ruta_larga(check)) {
+            if clave_ruta(&sys::sin_prefijo(&c_can)) == clave_ruta(root_canon) {
+                break;
+            }
+        }
+        if sys::es_reparse_point(check) {
+            return Err(format!(
+                "Ruta rechazada en {}: '{}' atraviesa un enlace o reparse point.",
+                contexto,
+                target.display()
+            ));
+        }
+        match check.parent() {
+            Some(par) => check = par,
+            None => break,
+        }
+    }
+
+    let mut out = anc_clean;
+    for comp in cola.into_iter().rev() {
+        out.push(comp);
+    }
+    Ok(out)
 }
 
 fn esta_ocupado(destino: &Path, ocupados: Option<&HashSet<String>>) -> bool {
@@ -146,7 +299,7 @@ fn crear_dir_temporal(dir: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-fn md5_archivo_exacto(path: &Path) -> Result<(u64, String), String> {
+pub fn md5_archivo_exacto(path: &Path) -> Result<(u64, String), String> {
     let mut file = fs::File::open(sys::ruta_larga(path))
         .map_err(|e| format!("Error abriendo '{}' para verificar: {}", path.display(), e))?;
     let mut hasher = Md5::new();

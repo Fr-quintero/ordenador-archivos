@@ -1,17 +1,19 @@
+mod plan;
+
 use crate::core::bitacora::{
     escribir_bitacora, listar_bitacoras, ruta_bitacora_unica, RegistroBitacora,
 };
 use crate::core::common::{
-    clave_ruta, es_descarga_en_curso, mover_seguro, mutex_name_for_root,
-    nombre_libre_con_ocupados, MovimientoPlaneado, ResumenEjecucion,
+    clave_ruta, mover_seguro, mutex_name_for_root, nombre_libre_con_ocupados, MovimientoPlaneado,
+    ResumenEjecucion,
 };
 use crate::core::config::ConfigDocumentos;
 use crate::core::drive::DriveGuard;
 use crate::core::reversion::{ejecutar_reversion_desde_bitacora, ParamsReversion};
 use crate::sys;
 use chrono::Local;
-use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use plan::calcular_plan;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -42,113 +44,6 @@ pub struct EstadoDocumentos {
 
 pub fn dir_bitacoras(root: &Path) -> PathBuf {
     root.join("_Ordenar").join("bitacoras")
-}
-
-struct ItemPlan {
-    origen: PathBuf,
-    destino: PathBuf,
-    motivo: String,
-}
-
-fn calcular_plan(root: &Path, cfg: &ConfigDocumentos) -> (Vec<ItemPlan>, Vec<String>) {
-    let mut plan = Vec::new();
-    let mut sin_clasificar = Vec::new();
-
-    let plan_fijo: HashMap<String, String> = cfg
-        .plan_fijo
-        .iter()
-        .map(|(k, v)| (k.to_lowercase(), v.clone()))
-        .collect();
-    let reglas_nombre: Vec<(Regex, &str)> = cfg
-        .reglas_nombre
-        .iter()
-        .filter_map(|r| Regex::new(&r.patron).ok().map(|re| (re, r.categoria.as_str())))
-        .collect();
-    let todas_categorias: Vec<&str> = cfg.categorias.values().map(String::as_str).collect();
-
-    let Ok(entries) = fs::read_dir(sys::ruta_larga(root)) else {
-        return (plan, sin_clasificar);
-    };
-
-    for ent in entries.flatten() {
-        let full = sys::sin_prefijo(&ent.path());
-        let name = ent.file_name().to_string_lossy().to_string();
-        let lower = name.to_lowercase();
-
-        if cfg.no_tocar.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-            continue;
-        }
-        if todas_categorias.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
-            continue;
-        }
-        if name.starts_with('_') || lower.starts_with("00 - ") || name.starts_with('.') {
-            continue;
-        }
-        if sys::es_reparse_point(&full) {
-            continue;
-        }
-        if name.starts_with("~$") {
-            continue;
-        }
-        let is_dir = ent.metadata().map(|m| m.is_dir()).unwrap_or(false);
-        if !is_dir && es_descarga_en_curso(&name) {
-            continue;
-        }
-
-        let mut dest_rel: Option<String> = None;
-        let mut motivo = String::new();
-
-        if let Some(d) = plan_fijo.get(&lower) {
-            dest_rel = Some(d.clone());
-            motivo = "plan".into();
-        } else {
-            for (re, cod) in &reglas_nombre {
-                if re.is_match(&name) {
-                    if let Some(cat_dir) = cfg.categorias.get(*cod) {
-                        dest_rel = Some(format!(r"{}\{}", cat_dir, name));
-                        motivo = format!("nombre:{}", cod);
-                        break;
-                    }
-                }
-            }
-            if dest_rel.is_none() && !is_dir {
-                let mut ext = full
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| format!(".{}", e.to_ascii_lowercase()))
-                    .unwrap_or_default();
-                if lower.ends_with(".tar.gz") {
-                    ext = ".gz".into();
-                }
-                if let Some(cod) = cfg.reglas_ext.get(&ext) {
-                    if let Some(cat_dir) = cfg.categorias.get(cod) {
-                        dest_rel = Some(format!(r"{}\{}", cat_dir, name));
-                        motivo = format!("ext:{}", ext);
-                    }
-                }
-            }
-        }
-
-        if let Some(rel) = dest_rel {
-            plan.push(ItemPlan {
-                origen: full,
-                destino: root.join(rel),
-                motivo,
-            });
-        } else {
-            sin_clasificar.push(name);
-        }
-    }
-
-    let raices_cat: Vec<PathBuf> = todas_categorias.iter().map(|c| root.join(c)).collect();
-    plan.sort_by(|a, b| {
-        let a_top = if raices_cat.iter().any(|r| r == &a.destino) { 0 } else { 1 };
-        let b_top = if raices_cat.iter().any(|r| r == &b.destino) { 0 } else { 1 };
-        a_top.cmp(&b_top).then_with(|| a.destino.cmp(&b.destino))
-    });
-    sin_clasificar.sort();
-
-    (plan, sin_clasificar)
 }
 
 pub fn obtener_estado_documentos_con_config(root: &Path, cfg: &ConfigDocumentos) -> EstadoDocumentos {
@@ -283,8 +178,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
     let mut mov_reales = Vec::new();
     let mut ok = 0usize;
     let mut err_count = 0usize;
-
     let mut ocupados = HashSet::new();
+
     for item in &plan {
         let fecha = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
         let is_dir = fs::metadata(sys::ruta_larga(&item.origen))
@@ -444,7 +339,6 @@ mod tests {
         fs::create_dir_all(root.join("Cotizaciones")).unwrap();
         fs::write(root.join("Cotizaciones").join("c1.pdf"), b"pdf").unwrap();
 
-        // Simular
         let sim = ejecutar_documentos(
             &OpcionesDocumentos {
                 root: root.clone(),
@@ -460,7 +354,6 @@ mod tests {
         assert_eq!(sim.sin_clasificar, vec!["archivo_raro.xyz"]);
         assert!(root.join("Cotizacion_Acero.xlsx").exists());
 
-        // Ordenar real
         let real = ejecutar_documentos(
             &OpcionesDocumentos {
                 root: root.clone(),
@@ -479,7 +372,6 @@ mod tests {
         assert!(root.join("11 SISTEMAS Y SCRIPTS").join("script_limpieza.ps1").exists());
         assert!(root.join("archivo_raro.xyz").exists());
 
-        // Revertir
         let rev = ejecutar_documentos(
             &OpcionesDocumentos {
                 root: root.clone(),
@@ -558,7 +450,6 @@ mod tests {
         );
         assert_eq!(ord.cambios, 2);
 
-        // Simulamos un conflicto en el origen de script_b.ps1 y una subcarpeta vacía del usuario en categoría
         fs::write(root.join("script_b.ps1"), b"nuevo").unwrap();
         fs::create_dir_all(root.join("11 SISTEMAS Y SCRIPTS").join("CarpetaUsuario")).unwrap();
 

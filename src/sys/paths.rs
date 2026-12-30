@@ -1,0 +1,190 @@
+use std::fs::OpenOptions;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+/// Expande variables de entorno estilo `%USERPROFILE%` en Windows.
+pub fn expand_env_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%') {
+            let var = &after[..end];
+            if let Ok(val) = std::env::var(var) {
+                out.push_str(&val);
+            } else {
+                out.push('%');
+                out.push_str(var);
+                out.push('%');
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Resuelve la carpeta real de Descargas del usuario (Shell Folders o fallback).
+pub fn carpeta_descargas() -> PathBuf {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders")
+        {
+            if let Ok(val) = hkcu.get_value::<String, _>("{374DE290-123F-4565-9164-39C4925E467B}") {
+                let expanded = expand_env_vars(&val);
+                let p = PathBuf::from(expanded.trim_end_matches('\\'));
+                if p.exists() {
+                    return p;
+                }
+            }
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Users\\Default"));
+    home.join("Downloads")
+}
+
+/// Resuelve la carpeta real de Documentos del usuario (Shell Folders o fallback).
+pub fn carpeta_documentos() -> PathBuf {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders")
+        {
+            if let Ok(val) = hkcu.get_value::<String, _>("Personal") {
+                let expanded = expand_env_vars(&val);
+                let p = PathBuf::from(expanded.trim_end_matches('\\'));
+                if p.exists() {
+                    return p;
+                }
+            }
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Users\\Default"));
+    home.join("Documents")
+}
+
+/// Agrega el prefijo extendido `\\?\` cuando la ruta supera 240 unidades UTF-16.
+/// Resuelve rutas relativas antes de prefijar porque `\\?\` exige rutas absolutas en Windows.
+pub fn ruta_larga(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() || p.to_string_lossy().starts_with(r"\\?\") {
+        p.to_path_buf()
+    } else {
+        std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+    };
+    let s = abs.to_string_lossy();
+    if s.starts_with(r"\\?\") {
+        return abs;
+    }
+    if s.encode_utf16().count() > 240 {
+        if let Some(unc) = s.strip_prefix(r"\\") {
+            return PathBuf::from(format!(r"\\?\UNC\{}", unc));
+        }
+        return PathBuf::from(format!(r"\\?\{}", s));
+    }
+    abs
+}
+
+/// Elimina el prefijo `\\?\` o `\\?\UNC\` si está presente.
+pub fn sin_prefijo(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", unc));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    p.to_path_buf()
+}
+
+/// Normaliza un `Path` quitando `\\?\` y barras finales.
+pub fn normalizar_raiz(p: &Path) -> PathBuf {
+    let clean = sin_prefijo(p);
+    let s = clean.to_string_lossy();
+    let trimmed = s.trim_end_matches(['\\', '/']);
+    if trimmed.ends_with(':') {
+        PathBuf::from(format!("{}\\", trimmed))
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+/// Indica si una entrada es un reparse point (junction, symlink, etc.) en Windows.
+pub fn es_reparse_point(path: &Path) -> bool {
+    match std::fs::symlink_metadata(ruta_larga(path)) {
+        Ok(meta) => (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0,
+        Err(_) => false,
+    }
+}
+
+/// Quita el atributo de solo lectura antes de eliminar o mover si hace falta.
+pub fn quitar_solo_lectura(path: &Path) {
+    let lp = ruta_larga(path);
+    if let Ok(meta) = std::fs::metadata(&lp) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            // En Windows solo limpia FILE_ATTRIBUTE_READONLY (no aplica modo POSIX).
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(&lp, perms);
+        }
+    }
+}
+
+/// Comprueba si un archivo está abierto/bloqueado por otro programa en Windows.
+pub fn esta_en_uso(path: &Path) -> bool {
+    let lp = ruta_larga(path);
+    if let Ok(meta) = std::fs::metadata(&lp) {
+        if meta.is_dir() {
+            return false;
+        }
+    }
+    match OpenOptions::new().read(true).share_mode(0).open(&lp) {
+        Ok(_) => false,
+        Err(e) => {
+            matches!(e.raw_os_error(), Some(32) | Some(33))
+                || e.kind() == std::io::ErrorKind::PermissionDenied
+        }
+    }
+}
+
+/// Abre una carpeta o archivo con el Explorador de Windows.
+pub fn abrir_en_explorador(path: &Path) -> std::io::Result<()> {
+    Command::new("explorer.exe")
+        .arg(sin_prefijo(path))
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ruta_larga_y_sin_prefijo() {
+        let rel = Path::new("carpeta_corta");
+        let lr = ruta_larga(rel);
+        assert!(lr.is_absolute());
+
+        let larga = PathBuf::from(format!(r"C:\{}\archivo.txt", "a".repeat(250)));
+        let pref = ruta_larga(&larga);
+        assert!(pref.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(sin_prefijo(&pref), larga);
+    }
+}

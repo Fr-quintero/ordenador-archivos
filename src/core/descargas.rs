@@ -1,5 +1,5 @@
 use crate::core::bitacora::{
-    escribir_bitacora, leer_bitacora, listar_bitacoras, ruta_bitacora_unica, RegistroBitacora,
+    escribir_bitacora, listar_bitacoras, ruta_bitacora_unica, RegistroBitacora,
 };
 use crate::core::common::{
     clave_ruta, es_descarga_en_curso, guardar_estado_json, leer_estado_json, mover_seguro,
@@ -8,6 +8,7 @@ use crate::core::common::{
 };
 use crate::core::config::ConfigDescargas;
 use crate::core::drive::DriveGuard;
+use crate::core::reversion::{ejecutar_reversion_desde_bitacora, ParamsReversion};
 use crate::sys;
 use chrono::{DateTime, Local};
 use md5::{Digest, Md5};
@@ -1050,37 +1051,6 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
     }
 }
 
-fn podar_vacias_descargas(dir: &Path) -> bool {
-    if sys::es_reparse_point(dir) || !sys::ruta_larga(dir).exists() {
-        return false;
-    }
-    let Ok(entries) = fs::read_dir(sys::ruta_larga(dir)) else {
-        return false;
-    };
-    let mut vacia = true;
-    for ent in entries.flatten() {
-        let p = sys::sin_prefijo(&ent.path());
-        if sys::es_reparse_point(&p) {
-            vacia = false;
-            continue;
-        }
-        let is_dir = ent.metadata().map(|m| m.is_dir()).unwrap_or(false);
-        if is_dir {
-            if !podar_vacias_descargas(&p) {
-                vacia = false;
-            }
-        } else {
-            vacia = false;
-        }
-    }
-    if vacia {
-        sys::quitar_solo_lectura(dir);
-        fs::remove_dir(sys::ruta_larga(dir)).is_ok()
-    } else {
-        false
-    }
-}
-
 fn ejecutar_reversion_descargas(
     root: &Path,
     opts: &OpcionesDescargas,
@@ -1088,173 +1058,31 @@ fn ejecutar_reversion_descargas(
     on_log: &dyn Fn(&str),
 ) -> ResumenEjecucion {
     let rep_dir = root.join(REP_DIR);
-    let bitacora = match &opts.bitacora_a_revertir {
-        Some(p) => Some(p.clone()),
-        None => listar_bitacoras(&rep_dir)
-            .into_iter()
-            .find(|b| !b.revertida)
-            .map(|b| b.path),
-    };
+    let mut carpetas: Vec<PathBuf> = [DUP_DIR, REV_DIR].iter().map(|d| root.join(d)).collect();
+    carpetas.extend(CATS.iter().map(|c| root.join(c)));
 
-    let Some(bit_path) = bitacora else {
-        return ResumenEjecucion {
-            simulacion: false,
-            cambios: 0,
-            errores: 1,
-            segundos: t0.elapsed().as_secs(),
-            bitacora: None,
-            movimientos: vec![],
-            conteo: vec![],
-            sin_clasificar: vec![],
-            mensaje_error: Some("No hay ninguna bitácora de Descargas pendiente por revertir.".into()),
-        };
-    };
-
-    let filas = match leer_bitacora(&bit_path) {
-        Ok(f) => f,
-        Err(e) => {
-            return ResumenEjecucion {
-                simulacion: false,
-                cambios: 0,
-                errores: 1,
-                segundos: t0.elapsed().as_secs(),
-                bitacora: Some(bit_path),
-                movimientos: vec![],
-                conteo: vec![],
-                sin_clasificar: vec![],
-                mensaje_error: Some(e),
-            };
-        }
-    };
-
-    let mut mov_filas: Vec<RegistroBitacora> = filas
-        .into_iter()
-        .filter(|r| {
-            matches!(
-                r.accion.as_str(),
-                "clasificar"
-                    | "clasificar_carpeta"
-                    | "ordenar_documentos"
-                    | "reubicar"
-                    | "renombrar"
-                    | "duplicado_exacto"
-                    | "cuarentena_vacio"
-            ) && !r.origen.is_empty()
-                && !r.destino.is_empty()
-        })
-        .collect();
-    mov_filas.reverse();
-
-    let _drive_guard = match DriveGuard::suspender_si_activo(!opts.sin_drive, on_log) {
-        Ok(g) => g,
-        Err(err) => {
-            return ResumenEjecucion {
-                simulacion: false,
-                cambios: 0,
-                errores: 1,
-                segundos: t0.elapsed().as_secs(),
-                bitacora: Some(bit_path),
-                movimientos: vec![],
-                conteo: vec![],
-                sin_clasificar: vec![],
-                mensaje_error: Some(err),
-            };
-        }
-    };
-
-    on_log(&format!(
-        "Revirtiendo {} movimientos de Descargas ({})...",
-        mov_filas.len(),
-        bit_path.display()
-    ));
-
-    let mut movs = Vec::new();
-    let mut ok = 0usize;
-    let mut errs = 0usize;
-
-    for f in &mov_filas {
-        let p_dst = PathBuf::from(&f.destino);
-        let p_ori = PathBuf::from(&f.origen);
-        let src_act = if p_dst.is_absolute() {
-            p_dst
-        } else {
-            root.join(&f.destino)
-        };
-        let dst_orig = if p_ori.is_absolute() {
-            p_ori
-        } else {
-            root.join(&f.origen)
-        };
-
-        if !sys::ruta_larga(&src_act).exists() {
-            on_log(&format!("Falta destino (se omite): {}", src_act.display()));
-            errs += 1;
-            continue;
-        }
-        if sys::ruta_larga(&dst_orig).exists() {
-            on_log(&format!("Ya existe origen (se omite): {}", dst_orig.display()));
-            errs += 1;
-            continue;
-        }
-        match mover_seguro(&src_act, &dst_orig) {
-            Ok(()) => {
-                movs.push(MovimientoPlaneado {
-                    accion: "REVERTIR".into(),
-                    origen: f.destino.clone(),
-                    destino: f.origen.clone(),
-                    nota: "restaurado".into(),
-                });
-                ok += 1;
-            }
-            Err(e) => {
-                on_log(&format!("ERROR revirtiendo: {}", e));
-                errs += 1;
-            }
-        }
-    }
-
-    for dir in [DUP_DIR, REV_DIR] {
-        let p = root.join(dir);
-        if sys::ruta_larga(&p).exists() {
-            let _ = podar_vacias_descargas(&p);
-        }
-    }
-    for cat in CATS {
-        let p = root.join(cat);
-        if sys::ruta_larga(&p).exists() {
-            let _ = podar_vacias_descargas(&p);
-        }
-    }
-
-    let mut bit_final = bit_path.clone();
-    if errs == 0 {
-        if let Some(name) = bit_path.file_name().and_then(|s| s.to_str()) {
-            if !name.ends_with("_REVERTIDA.csv") {
-                let nuevo_nombre = name.replace(".csv", "_REVERTIDA.csv");
-                let nuevo_path = bit_path.with_file_name(nuevo_nombre);
-                if fs::rename(sys::ruta_larga(&bit_path), sys::ruta_larga(&nuevo_path)).is_ok() {
-                    bit_final = nuevo_path;
-                }
-            }
-        }
-    } else {
-        on_log(&format!(
-            "Reversión parcial ({} errores); la bitácora no se marcó como revertida.",
-            errs
-        ));
-    }
-
-    ResumenEjecucion {
-        simulacion: false,
-        cambios: ok,
-        errores: errs,
-        segundos: t0.elapsed().as_secs(),
-        bitacora: Some(bit_final),
-        movimientos: movs,
-        conteo: vec![("REVERTIR".into(), ok)],
-        sin_clasificar: vec![],
-        mensaje_error: None,
-    }
+    ejecutar_reversion_desde_bitacora(
+        &ParamsReversion {
+            root,
+            dir_bitacoras: &rep_dir,
+            bitacora_a_revertir: opts.bitacora_a_revertir.as_ref(),
+            sin_drive: opts.sin_drive,
+            acciones_revertibles: &[
+                "clasificar",
+                "clasificar_carpeta",
+                "ordenar_documentos",
+                "reubicar",
+                "renombrar",
+                "duplicado_exacto",
+                "cuarentena_vacio",
+            ],
+            carpetas_a_podar: &carpetas,
+            etiqueta: "Descargas",
+            msg_sin_bitacora: "No hay ninguna bitácora de Descargas pendiente por revertir.",
+        },
+        t0,
+        on_log,
+    )
 }
 
 fn hay_listos_para_ordenar(root: &Path, excluidas: &[String]) -> bool {

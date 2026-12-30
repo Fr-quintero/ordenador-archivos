@@ -1,6 +1,6 @@
 use crate::core::bitacora::{listar_bitacoras, EscritorBitacora, RegistroBitacora};
 use crate::core::common::{
-    clave_ruta, leer_estado_json, mover_seguro, nombre_libre_con_ocupados, MovimientoPlaneado,
+    clave_ruta, leer_estado_json, mover_seguro_libre, nombre_libre_con_ocupados, MovimientoPlaneado,
 };
 use crate::core::descargas::{CAT_CODE, CAT_DOC, CAT_MEDIA, CAT_SOFT, CAT_ZIP, REP_DIR};
 use crate::sys;
@@ -320,12 +320,25 @@ impl<'a> Contexto<'a> {
             self.anota("omitido_en_uso", &rel_s, "", "abierto en otro programa");
             return None;
         }
-        let dst = match nombre_libre_con_ocupados(dst_completo, Some(&self.ocupados)) {
-            Ok(d) => d,
-            Err(_) => {
-                let rel_s = rel_path(self.root, src);
-                self.anota("omitido_sin_nombre", &rel_s, "", "");
-                return None;
+        let dst = if !self.simular {
+            match mover_seguro_libre(src, dst_completo, Some(&self.ocupados)) {
+                Ok(d) => d,
+                Err(err) => {
+                    let rel_s = rel_path(self.root, src);
+                    let rel_d = rel_path(self.root, dst_completo);
+                    self.anota("ERROR_mover", &rel_s, &rel_d, &err);
+                    (self.on_log)(&format!("ERROR: {}", err));
+                    return None;
+                }
+            }
+        } else {
+            match nombre_libre_con_ocupados(dst_completo, Some(&self.ocupados)) {
+                Ok(d) => d,
+                Err(_) => {
+                    let rel_s = rel_path(self.root, src);
+                    self.anota("omitido_sin_nombre", &rel_s, "", "");
+                    return None;
+                }
             }
         };
         let mut nota = nota_inicial.to_string();
@@ -335,13 +348,6 @@ impl<'a> Contexto<'a> {
         let rel_s = rel_path(self.root, src);
         let rel_d = rel_path(self.root, &dst);
 
-        if !self.simular {
-            if let Err(err) = mover_seguro(src, &dst) {
-                self.anota("ERROR_mover", &rel_s, &rel_d, &err);
-                (self.on_log)(&format!("ERROR: {}", err));
-                return None;
-            }
-        }
         self.anota(accion, &rel_s, &rel_d, &nota);
         self.ocupados.insert(clave_ruta(&dst));
         self.desaparecidos.insert(src_key);

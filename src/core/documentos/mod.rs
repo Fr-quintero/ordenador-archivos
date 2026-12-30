@@ -4,8 +4,8 @@ use crate::core::bitacora::{
     listar_bitacoras, ruta_bitacora_unica, EscritorBitacora, RegistroBitacora,
 };
 use crate::core::common::{
-    clave_ruta, mover_seguro, mutex_name_for_root, nombre_libre_con_ocupados, MovimientoPlaneado,
-    ResumenEjecucion,
+    clave_ruta, mover_seguro_libre, mutex_name_for_root, nombre_libre_con_ocupados,
+    MovimientoPlaneado, ResumenEjecucion,
 };
 use crate::core::config::ConfigDocumentos;
 use crate::core::drive::DriveGuard;
@@ -225,29 +225,8 @@ pub fn ejecutar_documentos(opts: &OpcionesDocumentos, on_log: &dyn Fn(&str)) -> 
             continue;
         }
 
-        let dest = match nombre_libre_con_ocupados(&item.destino, Some(&ocupados)) {
-            Ok(d) => d,
-            Err(e) => {
-                on_log(&format!("ERROR: {}", e));
-                let reg = RegistroBitacora {
-                    fecha,
-                    accion: "ERROR".into(),
-                    origen: item.origen.to_string_lossy().to_string(),
-                    destino: item.destino.to_string_lossy().to_string(),
-                    nota: e.replace(';', ","),
-                };
-                if let Err(ew) = escritor.registrar(&reg) {
-                    error_fatal = Some(ew);
-                    err_count += 1;
-                    break;
-                }
-                err_count += 1;
-                continue;
-            }
-        };
-
-        match mover_seguro(&item.origen, &dest) {
-            Ok(()) => {
+        match mover_seguro_libre(&item.origen, &item.destino, Some(&ocupados)) {
+            Ok(dest) => {
                 ocupados.insert(clave_ruta(&dest));
                 let mut nota = item.motivo.clone();
                 if dest != item.destino {

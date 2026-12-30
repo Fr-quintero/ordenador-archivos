@@ -172,6 +172,37 @@ pub fn abrir_en_explorador(path: &Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+/// Renombra `src` a `dst` de forma atómica sin sobrescribir `dst` si ya existe (`MoveFileExW` con flags = 0).
+pub fn rename_sin_sobrescribir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let src_l = ruta_larga(src);
+    let dst_l = ruta_larga(dst);
+    if dst_l.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("El destino ya existe: {}", dst.display()),
+        ));
+    }
+    let src_w: Vec<u16> = src_l
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = dst_l
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), 0) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

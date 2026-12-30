@@ -1,10 +1,11 @@
 use crate::core::bitacora::{leer_bitacora, listar_bitacoras, RegistroBitacora};
 use crate::core::common::{
-    canonicalizar_raiz, confinar_en_raiz, md5_archivo_exacto, mover_seguro,
+    canonicalizar_raiz, clave_ruta, confinar_en_raiz, md5_archivo_exacto, mover_seguro,
     validar_relativa_segura, MovimientoPlaneado, ResumenEjecucion,
 };
 use crate::core::drive::DriveGuard;
 use crate::sys;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -106,6 +107,17 @@ pub fn ejecutar_reversion_desde_bitacora(
         Err(e) => return error_reversion(t0, Some(bit_path), e),
     };
 
+    let mut carpetas_podadas: HashSet<String> = HashSet::new();
+    for f in &filas {
+        if f.accion == "podar_carpeta_vacia" && !f.origen.is_empty() {
+            if let Ok(p) =
+                resolver_confinado(&root_canon, &f.origen, "bitacora.podar_carpeta_vacia")
+            {
+                carpetas_podadas.insert(clave_ruta(&p));
+            }
+        }
+    }
+
     let mut mov_filas: Vec<RegistroBitacora> = filas
         .into_iter()
         .filter(|r| {
@@ -191,6 +203,27 @@ pub fn ejecutar_reversion_desde_bitacora(
 
     for (src_act, dst_orig, f) in &plan_rutas {
         if !sys::ruta_larga(src_act).exists() {
+            if f.hash_md5 == "DIR" && carpetas_podadas.contains(&clave_ruta(src_act)) {
+                if !sys::ruta_larga(dst_orig).exists() {
+                    if let Err(e) = fs::create_dir_all(sys::ruta_larga(dst_orig)) {
+                        on_log(&format!(
+                            "ERROR recreando carpeta vacía '{}': {}",
+                            dst_orig.display(),
+                            e
+                        ));
+                        errs += 1;
+                        continue;
+                    }
+                }
+                movs.push(MovimientoPlaneado {
+                    accion: "REVERTIR".into(),
+                    origen: f.destino.clone(),
+                    destino: f.origen.clone(),
+                    nota: "carpeta restaurada tras poda".into(),
+                });
+                ok += 1;
+                continue;
+            }
             on_log(&format!("Falta destino (se omite): {}", src_act.display()));
             errs += 1;
             continue;

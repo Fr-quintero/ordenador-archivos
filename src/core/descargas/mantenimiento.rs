@@ -1,4 +1,4 @@
-use crate::core::common::clave_ruta;
+use crate::core::common::{clave_ruta, es_descarga_en_curso};
 use crate::core::config::ConfigDescargas;
 use crate::core::descargas::context::{
     es_excluida_rel, extension_lower, fecha_mod_ymd, file_name_str, file_stem_str,
@@ -64,7 +64,7 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
     let limite: u64 = cfg.limite_duplicados_mb.saturating_mul(1024 * 1024);
     let mut por_tam: HashMap<u64, Vec<FileEntry>> = HashMap::new();
     for f in get_arbol_archivos(ctx.root, &cfg.excluidas) {
-        if ctx.desaparecidos.contains(&clave_ruta(&f.path)) {
+        if ctx.desaparecidos.contains(&clave_ruta(&f.path)) || es_descarga_en_curso(&f.name) {
             continue;
         }
         if f.length > 0 && f.length <= limite {
@@ -188,7 +188,10 @@ pub(super) fn renombrar_genericos(ctx: &mut Contexto<'_>, cfg: &ConfigDescargas)
         if ctx.error_fatal.is_some() {
             return;
         }
-        if ctx.desaparecidos.contains(&clave_ruta(&f.path)) || !sys::ruta_larga(&f.path).exists() {
+        if ctx.desaparecidos.contains(&clave_ruta(&f.path))
+            || es_descarga_en_curso(&f.name)
+            || !sys::ruta_larga(&f.path).exists()
+        {
             continue;
         }
         let ext = extension_lower(&f.path);

@@ -739,4 +739,65 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn test_descargas_carpeta_con_basura_podada_revierte_y_no_renombra_crdownload() {
+        use std::time::{Duration, SystemTime};
+
+        let root = std::env::temp_dir().join(format!("ord_test_poda_rev_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("SubBasura")).unwrap();
+
+        fs::write(root.join("descarga.crdownload"), b"en_curso").unwrap();
+        let thumbs = root.join("SubBasura").join("Thumbs.db");
+        {
+            let f = fs::File::create(&thumbs).unwrap();
+            use std::io::Write;
+            (&f).write_all(b"old_junk").unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(7200))
+                .unwrap();
+        }
+
+        let ord = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Ordenar,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: None,
+                confirmar_sin_hash: false,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert_eq!(ord.errores, 0);
+        assert!(root.join("descarga.crdownload").exists());
+
+        let rev = ejecutar_descargas(
+            &OpcionesDescargas {
+                root: root.clone(),
+                modo: ModoDescargas::Revertir,
+                sin_drive: true,
+                origen_corrida: "manual".into(),
+                estado_path: None,
+                bitacora_a_revertir: ord.bitacora.clone(),
+                confirmar_sin_hash: false,
+                config: None,
+            },
+            &|_| {},
+        );
+        assert_eq!(rev.errores, 0);
+        assert!(root.join("SubBasura").join("Thumbs.db").exists());
+        assert!(root.join("descarga.crdownload").exists());
+        let bit_name = rev
+            .bitacora
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap();
+        assert!(bit_name.ends_with("_REVERTIDA.csv"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

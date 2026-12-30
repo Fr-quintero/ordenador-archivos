@@ -1,8 +1,7 @@
 use crate::core::common::es_descarga_en_curso;
 use crate::core::config::ConfigDescargas;
 use crate::core::descargas::context::{
-    contiene_ext, extension_lower, fecha_mod_ymd, get_arbol_archivos, regex_ymd, rel_path,
-    Contexto,
+    contiene_ext, extension_lower, fecha_mod_ymd, get_arbol_archivos, regex_ymd, rel_path, Contexto,
 };
 use crate::core::descargas::{CATS, CAT_CODE, CAT_DOC, CAT_MEDIA, CAT_SOFT, CAT_ZIP, REV_DIR};
 use crate::sys;
@@ -22,7 +21,11 @@ pub(super) fn limpiar_basura_y_vacios(ctx: &mut Contexto<'_>, cfg: &ConfigDescar
     let ahora = SystemTime::now();
     let min_basura_secs = cfg.antiguedad_basura_minutos.saturating_mul(60);
     let fecha_hoy = Local::now().format("%Y-%m-%d").to_string();
-    let dir_cuarentena = ctx.root.join(".ordenador").join("cuarentena").join(fecha_hoy);
+    let dir_cuarentena = ctx
+        .root
+        .join(".ordenador")
+        .join("cuarentena")
+        .join(fecha_hoy);
     let mut vacios = Vec::new();
     for f in get_arbol_archivos(ctx.root, &cfg.excluidas) {
         if ctx.error_fatal.is_some() {
@@ -203,9 +206,7 @@ pub(super) fn reubicar_en_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDescarg
         let Ok(meta) = ent.metadata() else { continue };
         let name = ent.file_name().to_string_lossy().to_string();
         if meta.is_dir() {
-            if name.eq_ignore_ascii_case("ventoy-1.1.17-windows") {
-                ctx.trae_a_carpeta(&path, &ctx.root.join(CAT_SOFT), "reubicar", "");
-            } else if ["ISO", "7Z", "RAR", "ZIP"]
+            if ["ISO", "7Z", "RAR", "ZIP"]
                 .iter()
                 .any(|s| s.eq_ignore_ascii_case(&name))
             {
@@ -240,21 +241,15 @@ pub(super) fn ordenar_interior_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDe
     static RE_COT: OnceLock<Regex> = OnceLock::new();
     static RE_ORD: OnceLock<Regex> = OnceLock::new();
     static RE_REP: OnceLock<Regex> = OnceLock::new();
-    static RE_PER: OnceLock<Regex> = OnceLock::new();
 
     let re_cat_num = RE_CAT_NUM.get_or_init(|| Regex::new(r"^0[1-9]_").unwrap());
     let re_cot = RE_COT.get_or_init(|| {
-        Regex::new(r"(?i)cotizac|complemento|confirmaci|proveedor|oferta|comparativ").unwrap()
+        Regex::new(r"(?i)cotizac|factura|presupuesto|proveedor|oferta|comparativ").unwrap()
     });
-    let re_ord = RE_ORD.get_or_init(|| {
-        Regex::new(r"(?i)^OT[ _\-]|^OT\d|\bPAQUETE\b|^REV_|contrato|dossier|obra en proceso|orden(es)? de trabajo|claves|p\.?u\.?$").unwrap()
-    });
-    let re_rep = RE_REP.get_or_init(|| {
-        Regex::new(r"(?i)^RD|reporte|pue|dashboard|bitacora|^PE$|^PU$|analisis|retroactiv|actividades").unwrap()
-    });
-    let re_per = RE_PER.get_or_init(|| {
-        Regex::new(r"(?i)^(aurelio|lorenzo|miguel|emilio|frank|mariana|jose|luis|juan|carlos|daniel|sergio|ricardo|alberto|gerardo)\b").unwrap()
-    });
+    let re_ord =
+        RE_ORD.get_or_init(|| Regex::new(r"(?i)contrato|dossier|orden(es)? de trabajo").unwrap());
+    let re_rep = RE_REP
+        .get_or_init(|| Regex::new(r"(?i)reporte|informe|bitacora|analisis|resumen").unwrap());
 
     (ctx.on_log)("[5/7] Ordenando el interior de 01_Documentos...");
     let doc_root = ctx.root.join(CAT_DOC);
@@ -287,9 +282,6 @@ pub(super) fn ordenar_interior_documentos(ctx: &mut Contexto<'_>, cfg: &ConfigDe
                 return Some(t.clone());
             }
             if t.to_ascii_uppercase().contains("REPORTES") && re_rep.is_match(nombre) {
-                return Some(t.clone());
-            }
-            if t.to_ascii_uppercase().contains("PERSONA") && re_per.is_match(nombre) {
                 return Some(t.clone());
             }
         }

@@ -202,7 +202,11 @@ pub fn ejecutar_cli(args: CliArgs) -> i32 {
                     );
                 }
             }
-            if res.errores > 0 { 1 } else { 0 }
+            if res.errores > 0 {
+                1
+            } else {
+                0
+            }
         }
         TargetCli::Documentos => {
             let modo = match args.modo {
@@ -240,7 +244,11 @@ pub fn ejecutar_cli(args: CliArgs) -> i32 {
                 "Documentos: {} cambios, {} errores ({} s)",
                 res.cambios, res.errores, res.segundos
             );
-            if res.errores > 0 { 1 } else { 0 }
+            if res.errores > 0 {
+                1
+            } else {
+                0
+            }
         }
     }
 }

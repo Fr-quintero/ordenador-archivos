@@ -38,9 +38,9 @@ pub fn carpeta_descargas() -> PathBuf {
     {
         use winreg::enums::HKEY_CURRENT_USER;
         use winreg::RegKey;
-        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders")
-        {
+        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+        ) {
             if let Ok(val) = hkcu.get_value::<String, _>("{374DE290-123F-4565-9164-39C4925E467B}") {
                 let expanded = expand_env_vars(&val);
                 let p = PathBuf::from(expanded.trim_end_matches('\\'));
@@ -62,9 +62,9 @@ pub fn carpeta_documentos() -> PathBuf {
     {
         use winreg::enums::HKEY_CURRENT_USER;
         use winreg::RegKey;
-        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders")
-        {
+        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+        ) {
             if let Ok(val) = hkcu.get_value::<String, _>("Personal") {
                 let expanded = expand_env_vars(&val);
                 let p = PathBuf::from(expanded.trim_end_matches('\\'));

@@ -99,14 +99,23 @@ pub fn ruta_es_bajo_raiz(root_canon: &Path, candidate_canon: &Path) -> bool {
 
 /// Canonicaliza la carpeta raíz comprobando que existe y no es un archivo.
 pub fn canonicalizar_raiz(root: &Path) -> Result<PathBuf, String> {
-    let canon = fs::canonicalize(sys::ruta_larga(root))
-        .map_err(|e| format!("No se pudo resolver la carpeta raíz '{}': {}", root.display(), e))?;
+    let canon = fs::canonicalize(sys::ruta_larga(root)).map_err(|e| {
+        format!(
+            "No se pudo resolver la carpeta raíz '{}': {}",
+            root.display(),
+            e
+        )
+    })?;
     Ok(sys::sin_prefijo(&canon))
 }
 
 /// Verifica que `target` (ya sea existente o por crear) quede estrictamente bajo `root_canon`
 /// y que ningún ancestro intermedio sea un enlace/reparse point que escape de la raíz.
-pub fn confinar_en_raiz(root_canon: &Path, target: &Path, contexto: &str) -> Result<PathBuf, String> {
+pub fn confinar_en_raiz(
+    root_canon: &Path,
+    target: &Path,
+    contexto: &str,
+) -> Result<PathBuf, String> {
     for comp in target.components() {
         if matches!(comp, Component::ParentDir) {
             return Err(format!(
@@ -232,7 +241,10 @@ pub fn nombre_libre_con_ocupados(
             return Ok(cand);
         }
     }
-    Err(format!("Sin nombre libre disponible para {}", destino.display()))
+    Err(format!(
+        "Sin nombre libre disponible para {}",
+        destino.display()
+    ))
 }
 
 /// Busca un nombre de destino libre agregando `_v2`, `_v3`, ... si ya existe.
@@ -349,16 +361,22 @@ fn copiar_y_verificar_archivo(
                     return Err("Error simulado a mitad de copia".into());
                 }
             }
-            tmp_file
-                .write_all(&buf[..n])
-                .map_err(|e| format!("Error escribiendo temporal '{}': {}", tmp_path.display(), e))?;
+            tmp_file.write_all(&buf[..n]).map_err(|e| {
+                format!("Error escribiendo temporal '{}': {}", tmp_path.display(), e)
+            })?;
             hasher.update(&buf[..n]);
             copiados += n as u64;
         }
         tmp_file
             .flush()
             .and_then(|_| tmp_file.sync_all())
-            .map_err(|e| format!("Error sincronizando temporal '{}': {}", tmp_path.display(), e))?;
+            .map_err(|e| {
+                format!(
+                    "Error sincronizando temporal '{}': {}",
+                    tmp_path.display(),
+                    e
+                )
+            })?;
         Ok(())
     })();
 
@@ -404,16 +422,14 @@ fn contiene_reparse_point(dir: &Path) -> Result<Option<PathBuf>, String> {
             )
         })?;
         for ent in entries {
-            let ent = ent.map_err(|e| {
-                format!("Error listando '{}': {}", cur.display(), e)
-            })?;
+            let ent = ent.map_err(|e| format!("Error listando '{}': {}", cur.display(), e))?;
             let p = sys::sin_prefijo(&ent.path());
             if sys::es_reparse_point(&p) {
                 return Ok(Some(p));
             }
-            let meta = ent.metadata().map_err(|e| {
-                format!("No se pudo leer metadata de '{}': {}", p.display(), e)
-            })?;
+            let meta = ent
+                .metadata()
+                .map_err(|e| format!("No se pudo leer metadata de '{}': {}", p.display(), e))?;
             if meta.is_dir() {
                 stack.push(p);
             }
@@ -447,11 +463,19 @@ fn copiar_dir_verificado(
             }
             let dst_item = cur_dst.join(ent.file_name());
             let meta = ent.metadata().map_err(|e| {
-                format!("No se pudo leer metadata de '{}': {}", src_item.display(), e)
+                format!(
+                    "No se pudo leer metadata de '{}': {}",
+                    src_item.display(),
+                    e
+                )
             })?;
             if meta.is_dir() {
                 fs::create_dir(sys::ruta_larga(&dst_item)).map_err(|e| {
-                    format!("No se pudo crear subcarpeta '{}': {}", dst_item.display(), e)
+                    format!(
+                        "No se pudo crear subcarpeta '{}': {}",
+                        dst_item.display(),
+                        e
+                    )
                 })?;
                 stack.push((src_item, dst_item));
             } else {
@@ -483,7 +507,10 @@ fn mover_seguro_interno(
         )));
     }
     let parent = destino.parent().ok_or_else(|| {
-        ErrorMover::Otro(format!("Ruta destino sin carpeta padre: {}", destino.display()))
+        ErrorMover::Otro(format!(
+            "Ruta destino sin carpeta padre: {}",
+            destino.display()
+        ))
     })?;
     fs::create_dir_all(sys::ruta_larga(parent)).map_err(|e| {
         ErrorMover::Otro(format!(
@@ -719,7 +746,10 @@ mod tests {
         let mut ocupados = HashSet::new();
         ocupados.insert(clave_ruta(&v3));
         let v4 = dir.join("archivo_v4.txt");
-        assert_eq!(nombre_libre_con_ocupados(&base, Some(&ocupados)).unwrap(), v4);
+        assert_eq!(
+            nombre_libre_con_ocupados(&base, Some(&ocupados)).unwrap(),
+            v4
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

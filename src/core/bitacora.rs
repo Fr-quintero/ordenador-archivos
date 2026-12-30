@@ -28,7 +28,10 @@ pub struct ArchivoBitacora {
 
 /// Genera una ruta de bitácora CSV que no sobrescribe corridas previas en el mismo segundo.
 pub fn ruta_bitacora_unica(dir: &Path) -> PathBuf {
-    let base = dir.join(format!("bitacora_{}.csv", Local::now().format("%Y%m%d_%H%M%S")));
+    let base = dir.join(format!(
+        "bitacora_{}.csv",
+        Local::now().format("%Y%m%d_%H%M%S")
+    ));
     nombre_libre(&base).unwrap_or(base)
 }
 
@@ -57,9 +60,13 @@ impl EscritorBitacora {
                 "fecha", "accion", "origen", "destino", "nota", "tamano", "hash_md5",
             ])
             .map_err(|e| format!("No se pudo escribir cabecera CSV: {}", e))?;
-        writer
-            .flush()
-            .map_err(|e| format!("No se pudo inicializar bitácora '{}': {}", path.display(), e))?;
+        writer.flush().map_err(|e| {
+            format!(
+                "No se pudo inicializar bitácora '{}': {}",
+                path.display(),
+                e
+            )
+        })?;
         Ok(Self {
             path: path.to_path_buf(),
             writer,
@@ -75,9 +82,13 @@ impl EscritorBitacora {
         self.writer
             .serialize(reg)
             .map_err(|e| format!("Error escribiendo registro CSV: {}", e))?;
-        self.writer
-            .flush()
-            .map_err(|e| format!("Error haciendo flush de CSV '{}': {}", self.path.display(), e))?;
+        self.writer.flush().map_err(|e| {
+            format!(
+                "Error haciendo flush de CSV '{}': {}",
+                self.path.display(),
+                e
+            )
+        })?;
         self.registros += 1;
         Ok(())
     }

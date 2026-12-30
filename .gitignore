@@ -4,3 +4,11 @@
 *.log
 .DS_Store
 Thumbs.db
+.ordenador/
+_Ordenar/
+_Reporte_Reorganizacion/
+_Duplicados_exactos/
+_Para_Revisar/
+config.json
+estado.json
+bitacora_*.csv

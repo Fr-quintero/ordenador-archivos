@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub use context::{obtener_estado_descargas, EstadoDescargas};
-pub use watcher::{detener_vigilancia, vigilar_descargas, vigilancia_activa, OpcionesVigilancia};
+pub use watcher::{detener_vigilancia, vigilancia_activa, vigilar_descargas, OpcionesVigilancia};
 
 pub const CAT_DOC: &str = "01_Documentos";
 pub const CAT_SOFT: &str = "02_Instaladores_Software";
@@ -239,10 +239,7 @@ pub fn ejecutar_descargas(opts: &OpcionesDescargas, on_log: &dyn Fn(&str)) -> Re
         "eliminar_basura",
         "podar_carpeta_vacia",
     ];
-    let cambios: usize = hechos_keys
-        .iter()
-        .filter_map(|k| ctx.cuenta.get(*k))
-        .sum();
+    let cambios: usize = hechos_keys.iter().filter_map(|k| ctx.cuenta.get(*k)).sum();
     let mut errores: usize = ctx
         .cuenta
         .iter()
@@ -380,7 +377,11 @@ mod tests {
         assert_eq!(real.errores, 0);
         assert!(root.join(CAT_DOC).join("PDF").join("factura.pdf").exists());
         assert!(root.join(CAT_SOFT).join("instalador.exe").exists());
-        assert!(root.join(REV_DIR).join("vacios_0B").join("vacio.txt").exists());
+        assert!(root
+            .join(REV_DIR)
+            .join("vacios_0B")
+            .join("vacio.txt")
+            .exists());
         assert!(root.join("en_curso.crdownload").exists());
         assert!(real.bitacora.is_some());
 
@@ -414,7 +415,11 @@ mod tests {
         assert!(root.join(CAT_DOC).join("nota.txt").exists());
         assert!(!root.join(CAT_DOC).join("TXT").join("nota.txt").exists());
         assert!(root.join(CAT_DOC).join("reporte.pdf").exists());
-        assert!(root.join(DUP_DIR).join(CAT_DOC).join("reporte (1).pdf").exists());
+        assert!(root
+            .join(DUP_DIR)
+            .join(CAT_DOC)
+            .join("reporte (1).pdf")
+            .exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -442,8 +447,12 @@ mod tests {
         );
         assert_eq!(sim.errores, 0);
         let destinos: Vec<&str> = sim.movimientos.iter().map(|m| m.destino.as_str()).collect();
-        assert!(destinos.iter().any(|d| d.ends_with(r"Imagenes_ISO\disco.iso")));
-        assert!(destinos.iter().any(|d| d.ends_with(r"Imagenes_ISO\disco_v2.iso")));
+        assert!(destinos
+            .iter()
+            .any(|d| d.ends_with(r"Imagenes_ISO\disco.iso")));
+        assert!(destinos
+            .iter()
+            .any(|d| d.ends_with(r"Imagenes_ISO\disco_v2.iso")));
 
         let _ = fs::remove_dir_all(&root);
     }

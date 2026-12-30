@@ -421,14 +421,14 @@ mod tests {
     fn test_documentos_proteccion_orden_y_reversion() {
         let root = std::env::temp_dir().join(format!("ord_test_docs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("01 PROYECTOS").join("GI-NAOS")).unwrap();
-        fs::write(root.join("01 PROYECTOS").join("GI-NAOS").join("app.py"), b"x").unwrap();
+        fs::create_dir_all(root.join("Proyectos").join("MiApp")).unwrap();
+        fs::write(root.join("Proyectos").join("MiApp").join("app.py"), b"x").unwrap();
 
-        fs::write(root.join("Cotizacion_Acero.xlsx"), b"cot").unwrap();
+        fs::write(root.join("Factura_Enero.xlsx"), b"fac").unwrap();
         fs::write(root.join("script_limpieza.ps1"), b"ps1").unwrap();
         fs::write(root.join("archivo_raro.xyz"), b"xyz").unwrap();
-        fs::create_dir_all(root.join("Cotizaciones")).unwrap();
-        fs::write(root.join("Cotizaciones").join("c1.pdf"), b"pdf").unwrap();
+        fs::create_dir_all(root.join("Facturas")).unwrap();
+        fs::write(root.join("Facturas").join("c1.pdf"), b"pdf").unwrap();
 
         let sim = ejecutar_documentos(
             &OpcionesDocumentos {
@@ -444,7 +444,7 @@ mod tests {
         assert!(sim.mensaje_error.is_none());
         assert_eq!(sim.cambios, 3);
         assert_eq!(sim.sin_clasificar, vec!["archivo_raro.xyz"]);
-        assert!(root.join("Cotizacion_Acero.xlsx").exists());
+        assert!(root.join("Factura_Enero.xlsx").exists());
 
         let real = ejecutar_documentos(
             &OpcionesDocumentos {
@@ -459,10 +459,20 @@ mod tests {
         );
         assert_eq!(real.cambios, 3);
         assert_eq!(real.errores, 0);
-        assert!(root.join("01 PROYECTOS").join("GI-NAOS").join("app.py").exists());
-        assert!(root.join("02 COTIZACIONES").join("c1.pdf").exists());
-        assert!(root.join("02 COTIZACIONES").join("Cotizacion_Acero.xlsx").exists());
-        assert!(root.join("11 SISTEMAS Y SCRIPTS").join("script_limpieza.ps1").exists());
+        assert!(root.join("Proyectos").join("MiApp").join("app.py").exists());
+        assert!(root
+            .join("05 Facturas y Finanzas")
+            .join("Facturas")
+            .join("c1.pdf")
+            .exists());
+        assert!(root
+            .join("05 Facturas y Finanzas")
+            .join("Factura_Enero.xlsx")
+            .exists());
+        assert!(root
+            .join("06 Scripts y Codigo")
+            .join("script_limpieza.ps1")
+            .exists());
         assert!(root.join("archivo_raro.xyz").exists());
 
         let rev = ejecutar_documentos(
@@ -478,10 +488,10 @@ mod tests {
         );
         assert_eq!(rev.cambios, 3);
         assert_eq!(rev.errores, 0);
-        assert!(root.join("Cotizacion_Acero.xlsx").exists());
+        assert!(root.join("Factura_Enero.xlsx").exists());
         assert!(root.join("script_limpieza.ps1").exists());
-        assert!(root.join("Cotizaciones").join("c1.pdf").exists());
-        assert!(!root.join("02 COTIZACIONES").exists());
+        assert!(root.join("Facturas").join("c1.pdf").exists());
+        assert!(!root.join("05 Facturas y Finanzas").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -490,17 +500,28 @@ mod tests {
     fn test_documentos_plan_fijo_acentos_y_colision() {
         let root = std::env::temp_dir().join(format!("ord_test_docs2_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("PTE\u{00B4}s")).unwrap();
-        fs::write(root.join("PTE\u{00B4}s").join("doc1.pdf"), b"1").unwrap();
-        fs::create_dir_all(root.join("11 SISTEMAS Y SCRIPTS").join("Scripts Outlook")).unwrap();
+
+        let mut cfg = ConfigDocumentos::default();
+        cfg.plan_fijo.insert(
+            "Plantillas\u{00B4}s".into(),
+            "01 Documentos y Textos".into(),
+        );
+        cfg.plan_fijo.insert(
+            "utilidad-correo.js".into(),
+            r"06 Scripts y Codigo\Utilidades\utilidad-correo.js".into(),
+        );
+
+        fs::create_dir_all(root.join("Plantillas\u{00B4}s")).unwrap();
+        fs::write(root.join("Plantillas\u{00B4}s").join("doc1.pdf"), b"1").unwrap();
+        fs::create_dir_all(root.join("06 Scripts y Codigo").join("Utilidades")).unwrap();
         fs::write(
-            root.join("11 SISTEMAS Y SCRIPTS")
-                .join("Scripts Outlook")
-                .join("reglas-outlook.js"),
+            root.join("06 Scripts y Codigo")
+                .join("Utilidades")
+                .join("utilidad-correo.js"),
             b"old",
         )
         .unwrap();
-        fs::write(root.join("reglas-outlook.js"), b"new").unwrap();
+        fs::write(root.join("utilidad-correo.js"), b"new").unwrap();
 
         let res = ejecutar_documentos(
             &OpcionesDocumentos {
@@ -509,16 +530,19 @@ mod tests {
                 sin_drive: true,
                 bitacora_a_revertir: None,
                 confirmar_sin_hash: false,
-                config: None,
+                config: Some(cfg),
             },
             &|_| {},
         );
         assert_eq!(res.errores, 0);
-        assert!(root.join("07 PTE").join("doc1.pdf").exists());
         assert!(root
-            .join("11 SISTEMAS Y SCRIPTS")
-            .join("Scripts Outlook")
-            .join("reglas-outlook_v2.js")
+            .join("01 Documentos y Textos")
+            .join("doc1.pdf")
+            .exists());
+        assert!(root
+            .join("06 Scripts y Codigo")
+            .join("Utilidades")
+            .join("utilidad-correo_v2.js")
             .exists());
 
         let _ = fs::remove_dir_all(&root);
@@ -547,7 +571,7 @@ mod tests {
         assert_eq!(ord.cambios, 2);
 
         fs::write(root.join("script_b.ps1"), b"nuevo").unwrap();
-        fs::create_dir_all(root.join("11 SISTEMAS Y SCRIPTS").join("CarpetaUsuario")).unwrap();
+        fs::create_dir_all(root.join("06 Scripts y Codigo").join("CarpetaUsuario")).unwrap();
 
         let rev = ejecutar_documentos(
             &OpcionesDocumentos {
@@ -579,7 +603,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        fs::write(root.join("Cotizacion_1.xlsx"), b"cot").unwrap();
+        fs::write(root.join("Factura_1.xlsx"), b"fac").unwrap();
         // Bloquear `_Ordenar` poniendo un archivo en su lugar
         fs::write(root.join("_Ordenar"), b"bloqueo").unwrap();
 
@@ -596,8 +620,8 @@ mod tests {
         );
         assert!(res.mensaje_error.is_some());
         assert_eq!(res.cambios, 0);
-        assert!(root.join("Cotizacion_1.xlsx").exists());
-        assert!(!root.join("02 COTIZACIONES").exists());
+        assert!(root.join("Factura_1.xlsx").exists());
+        assert!(!root.join("05 Facturas y Finanzas").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -607,12 +631,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ord_test_docs_re_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("Cotizacion_1.xlsx"), b"cot").unwrap();
+        fs::write(root.join("Factura_1.xlsx"), b"fac").unwrap();
 
         let mut cfg = ConfigDocumentos::default();
         cfg.reglas_nombre.push(crate::core::config::ReglaRegex {
             patron: "[roto".into(),
-            categoria: "COT".into(),
+            categoria: "FAC".into(),
         });
 
         let res = ejecutar_documentos(
@@ -628,7 +652,7 @@ mod tests {
         );
         assert!(res.mensaje_error.is_some());
         assert_eq!(res.cambios, 0);
-        assert!(root.join("Cotizacion_1.xlsx").exists());
+        assert!(root.join("Factura_1.xlsx").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

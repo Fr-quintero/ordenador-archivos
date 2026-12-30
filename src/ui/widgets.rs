@@ -77,7 +77,12 @@ pub fn kpi_card(
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(titulo).small().color(TEXT_MUTED));
         ui.add_space(2.0);
-        ui.label(egui::RichText::new(valor).strong().size(15.0).color(valor_color));
+        ui.label(
+            egui::RichText::new(valor)
+                .strong()
+                .size(15.0)
+                .color(valor_color),
+        );
         if !subtitulo.is_empty() {
             ui.label(egui::RichText::new(subtitulo).small().color(TEXT_MUTED));
         }
@@ -119,11 +124,13 @@ pub fn render_progreso_o_resumen(
                 ui.label(egui::RichText::new("Ejecutando operación...").strong());
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for linea in logs_en_vivo {
-                    ui.monospace(linea);
-                }
-            });
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for linea in logs_en_vivo {
+                        ui.monospace(linea);
+                    }
+                });
         });
         return AccionPostResumen::Ninguna;
     }
@@ -205,11 +212,13 @@ pub fn render_progreso_o_resumen(
                 res.sin_clasificar.len()
             ),
             |ui| {
-                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                    for s in &res.sin_clasificar {
-                        ui.monospace(format!("  • {}", s));
-                    }
-                });
+                egui::ScrollArea::vertical()
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for s in &res.sin_clasificar {
+                            ui.monospace(format!("  • {}", s));
+                        }
+                    });
             },
         );
     }

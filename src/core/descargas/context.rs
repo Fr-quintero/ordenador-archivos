@@ -124,7 +124,10 @@ pub(super) fn rel_path(root: &Path, full: &Path) -> String {
     let clean = sys::sin_prefijo(full);
     let r_clean = sys::normalizar_raiz(root);
     match clean.strip_prefix(&r_clean) {
-        Ok(p) => p.to_string_lossy().trim_start_matches(['\\', '/']).to_string(),
+        Ok(p) => p
+            .to_string_lossy()
+            .trim_start_matches(['\\', '/'])
+            .to_string(),
         Err(_) => clean.to_string_lossy().to_string(),
     }
 }
@@ -389,7 +392,9 @@ impl<'a> Contexto<'a> {
         };
         let mut nota = nota_inicial.to_string();
         if dst != dst_completo {
-            nota = format!("{} (nombre ocupado -> _vN)", nota).trim().to_string();
+            nota = format!("{} (nombre ocupado -> _vN)", nota)
+                .trim()
+                .to_string();
         }
         let rel_s = rel_path(self.root, src);
         let rel_d = rel_path(self.root, &dst);

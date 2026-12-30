@@ -1,0 +1,115 @@
+{
+  "descargas": {
+    "excluidas": [
+      "_Ordenar",
+      "_Reporte_Reorganizacion",
+      "_Duplicados_exactos",
+      "_Para_Revisar",
+      ".ordenador"
+    ],
+    "ext_doc": [
+      ".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm",
+      ".csv", ".ppt", ".pptx", ".txt", ".md", ".xml", ".htm", ".html",
+      ".msg", ".eml", ".one", ".vsdx", ".epub"
+    ],
+    "ext_soft": [".exe", ".msi", ".msix", ".appx", ".msu"],
+    "ext_iso": [".iso", ".img", ".vhd", ".vhdx", ".wim", ".esd"],
+    "ext_zip": [".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".001"],
+    "ext_media": [
+      ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp", ".ico",
+      ".tif", ".tiff", ".heic", ".mp4", ".mkv", ".avi", ".mov", ".wmv",
+      ".webm", ".mp3", ".wav", ".flac", ".m4a", ".ogg"
+    ],
+    "ext_code": [
+      ".py", ".js", ".ts", ".sh", ".ps1", ".bat", ".cmd", ".sql", ".json",
+      ".yml", ".yaml", ".java", ".cs", ".php", ".rb", ".go", ".rs", ".c",
+      ".cpp", ".h", ".excalidraw", ".ipynb"
+    ],
+    "limite_duplicados_mb": 60,
+    "antiguedad_basura_minutos": 10,
+    "vigilar_debounce_seg": 5,
+    "vigilar_omitir_drive": true
+  },
+  "documentos": {
+    "no_tocar": [
+      "Proyectos",
+      "Plantillas personalizadas de Office",
+      "Grabaciones de sonido",
+      "Virtual Machines",
+      "PowerShell",
+      "WindowsPowerShell",
+      "desktop.ini"
+    ],
+    "categorias": {
+      "DOC": "01 Documentos y Textos",
+      "HOJ": "02 Hojas de Calculo y Datos",
+      "PRE": "03 Presentaciones",
+      "PRO": "04 Proyectos y Notas",
+      "FAC": "05 Facturas y Finanzas",
+      "SCR": "06 Scripts y Codigo",
+      "RES": "07 Respaldos y Comprimidos",
+      "INST": "08 Instaladores"
+    },
+    "plan_fijo": {
+      "Plantillas": "01 Documentos y Textos",
+      "Respaldo equipo": "07 Respaldos y Comprimidos\\Respaldo equipo"
+    },
+    "reglas_nombre": [
+      {
+        "patron": "(?i)factura|recibo|comprobante|presupuesto|cotizaci|finanza",
+        "categoria": "FAC"
+      },
+      {
+        "patron": "(?i)reporte|informe|minuta|actas?|resumen",
+        "categoria": "DOC"
+      },
+      {
+        "patron": "(?i)proyecto|propuesta|manual",
+        "categoria": "PRO"
+      },
+      {
+        "patron": "(?i)respaldo|backup",
+        "categoria": "RES"
+      },
+      {
+        "patron": "(?i)^iso|driver|instalador|setup",
+        "categoria": "INST"
+      }
+    ],
+    "reglas_ext": {
+      ".pdf": "DOC",
+      ".doc": "DOC",
+      ".docx": "DOC",
+      ".rtf": "DOC",
+      ".odt": "DOC",
+      ".txt": "DOC",
+      ".xls": "HOJ",
+      ".xlsx": "HOJ",
+      ".xlsm": "HOJ",
+      ".csv": "HOJ",
+      ".ods": "HOJ",
+      ".ppt": "PRE",
+      ".pptx": "PRE",
+      ".odp": "PRE",
+      ".js": "SCR",
+      ".ts": "SCR",
+      ".ps1": "SCR",
+      ".py": "SCR",
+      ".sh": "SCR",
+      ".cmd": "SCR",
+      ".bat": "SCR",
+      ".md": "SCR",
+      ".rs": "SCR",
+      ".go": "SCR",
+      ".sql": "RES",
+      ".zip": "RES",
+      ".rar": "RES",
+      ".7z": "RES",
+      ".gz": "RES",
+      ".tar": "RES",
+      ".iso": "INST",
+      ".exe": "INST",
+      ".msi": "INST"
+    }
+  }
+}

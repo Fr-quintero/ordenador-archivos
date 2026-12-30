@@ -209,10 +209,8 @@ pub fn ui_descargas(app: &mut OrdenadorApp, ui: &mut egui::Ui) {
             app.iniciar_descargas(ModoDescargas::Simular, None, false);
         }
 
-        let btn_ord = egui::Button::new(
-            egui::RichText::new("Ordenar todo").color(Color32::WHITE),
-        )
-        .fill(ACCENT_GREEN);
+        let btn_ord = egui::Button::new(egui::RichText::new("Ordenar todo").color(Color32::WHITE))
+            .fill(ACCENT_GREEN);
         if ui
             .add_enabled(!app.trabajando && !bloqueo_cfg, btn_ord)
             .clicked()

@@ -48,7 +48,9 @@ pub(super) fn calcular_plan(
         let lower = name.to_lowercase();
 
         if cfg.no_tocar.iter().any(|n| n.eq_ignore_ascii_case(&name))
-            || todas_categorias.iter().any(|c| c.eq_ignore_ascii_case(&name))
+            || todas_categorias
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(&name))
             || name.starts_with('_')
             || lower.starts_with("00 - ")
             || name.starts_with('.')
@@ -112,8 +114,16 @@ pub(super) fn calcular_plan(
 
     let raices_cat: Vec<PathBuf> = todas_categorias.iter().map(|c| root.join(c)).collect();
     plan.sort_by(|a, b| {
-        let a_top = if raices_cat.iter().any(|r| r == &a.destino) { 0 } else { 1 };
-        let b_top = if raices_cat.iter().any(|r| r == &b.destino) { 0 } else { 1 };
+        let a_top = if raices_cat.iter().any(|r| r == &a.destino) {
+            0
+        } else {
+            1
+        };
+        let b_top = if raices_cat.iter().any(|r| r == &b.destino) {
+            0
+        } else {
+            1
+        };
         a_top.cmp(&b_top).then_with(|| a.destino.cmp(&b.destino))
     });
     sin_clasificar.sort();

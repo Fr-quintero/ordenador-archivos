@@ -302,7 +302,10 @@ mod tests {
         detener_vigilancia(&base);
         let res = handle.join().unwrap();
         assert!(res.is_ok(), "Watcher retornó error: {:?}", res);
-        assert!(movido, "El archivo estabilizado debió moverse a 01_Documentos\\PDF");
+        assert!(
+            movido,
+            "El archivo estabilizado debió moverse a 01_Documentos\\PDF"
+        );
         assert_eq!(fs::read(&esperado).unwrap(), b"chunk1_chunk2");
 
         let _ = fs::remove_dir_all(&base);

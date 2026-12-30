@@ -64,11 +64,7 @@ fn resolver_confinado(root_canon: &Path, raw: &str, campo: &str) -> Result<PathB
     confinar_en_raiz(root_canon, &cand, campo)
 }
 
-fn error_reversion(
-    t0: Instant,
-    bitacora: Option<PathBuf>,
-    msg: String,
-) -> ResumenEjecucion {
+fn error_reversion(t0: Instant, bitacora: Option<PathBuf>, msg: String) -> ResumenEjecucion {
     ResumenEjecucion {
         simulacion: false,
         cambios: 0,
@@ -121,10 +117,15 @@ pub fn ejecutar_reversion_desde_bitacora(
     mov_filas.reverse();
 
     // Validar primero que TODAS las rutas origen/destino de la bitácora estén confinadas bajo root_canon.
-    let mut plan_rutas: Vec<(PathBuf, PathBuf, &RegistroBitacora)> = Vec::with_capacity(mov_filas.len());
+    let mut plan_rutas: Vec<(PathBuf, PathBuf, &RegistroBitacora)> =
+        Vec::with_capacity(mov_filas.len());
     let mut sin_hash: Vec<String> = Vec::new();
     for (idx, f) in mov_filas.iter().enumerate() {
-        let src_act = match resolver_confinado(&root_canon, &f.destino, &format!("bitacora[{}].destino", idx)) {
+        let src_act = match resolver_confinado(
+            &root_canon,
+            &f.destino,
+            &format!("bitacora[{}].destino", idx),
+        ) {
             Ok(p) => p,
             Err(e) => {
                 on_log(&format!("ERROR: {}", e));
@@ -135,7 +136,11 @@ pub fn ejecutar_reversion_desde_bitacora(
                 );
             }
         };
-        let dst_orig = match resolver_confinado(&root_canon, &f.origen, &format!("bitacora[{}].origen", idx)) {
+        let dst_orig = match resolver_confinado(
+            &root_canon,
+            &f.origen,
+            &format!("bitacora[{}].origen", idx),
+        ) {
             Ok(p) => p,
             Err(e) => {
                 on_log(&format!("ERROR: {}", e));
@@ -153,7 +158,12 @@ pub fn ejecutar_reversion_desde_bitacora(
     }
 
     if !sin_hash.is_empty() && !params.confirmar_sin_hash {
-        let muestra = sin_hash.iter().take(10).cloned().collect::<Vec<_>>().join(" | ");
+        let muestra = sin_hash
+            .iter()
+            .take(10)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" | ");
         let msg = format!(
             "Bitácora antigua sin hash de verificación ({} elementos: {}). Confirma expresamente la reversión antes de mover archivos.",
             sin_hash.len(),
@@ -186,7 +196,10 @@ pub fn ejecutar_reversion_desde_bitacora(
             continue;
         }
         if sys::ruta_larga(dst_orig).exists() {
-            on_log(&format!("Ya existe origen (se omite): {}", dst_orig.display()));
+            on_log(&format!(
+                "Ya existe origen (se omite): {}",
+                dst_orig.display()
+            ));
             errs += 1;
             continue;
         }
@@ -216,7 +229,11 @@ pub fn ejecutar_reversion_desde_bitacora(
                     }
                 }
                 Err(e) => {
-                    on_log(&format!("No se pudo verificar identidad de '{}': {}", src_act.display(), e));
+                    on_log(&format!(
+                        "No se pudo verificar identidad de '{}': {}",
+                        src_act.display(),
+                        e
+                    ));
                     errs += 1;
                     continue;
                 }

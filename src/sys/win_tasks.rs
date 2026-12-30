@@ -246,7 +246,10 @@ pub fn alternar_tarea_programada(nombre: &str, exe_path: &Path) -> Result<bool, 
     }
 }
 
-pub fn crear_acceso_directo_escritorio(exe_path: &Path, nombre_lnk: &str) -> Result<PathBuf, String> {
+pub fn crear_acceso_directo_escritorio(
+    exe_path: &Path,
+    nombre_lnk: &str,
+) -> Result<PathBuf, String> {
     let exe_str = sin_prefijo(exe_path).to_string_lossy().to_string();
     let dir_str = sin_prefijo(exe_path)
         .parent()
@@ -276,7 +279,11 @@ Write-Output $dest
     .map(PathBuf::from)
 }
 
-pub fn registrar_tarea_vigilancia(nombre: &str, exe_path: &Path, root: &Path) -> Result<(), String> {
+pub fn registrar_tarea_vigilancia(
+    nombre: &str,
+    exe_path: &Path,
+    root: &Path,
+) -> Result<(), String> {
     let user = std::env::var("USERNAME").map_err(|_| "USERNAME no disponible".to_string())?;
     let user_id = match std::env::var("USERDOMAIN") {
         Ok(dom) if !dom.is_empty() => format!("{}\\{}", dom, user),
@@ -314,7 +321,14 @@ pub fn deshabilitar_tarea(nombre: &str) -> Result<(), String> {
 
 pub fn lanzar_vigilante_background(exe_path: &Path, root: &Path) -> Result<(), String> {
     Command::new(sin_prefijo(exe_path))
-        .args(["--target", "descargas", "--modo", "vigilar", "--si", "--root"])
+        .args([
+            "--target",
+            "descargas",
+            "--modo",
+            "vigilar",
+            "--si",
+            "--root",
+        ])
         .arg(sin_prefijo(root))
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()

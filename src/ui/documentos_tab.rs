@@ -76,7 +76,14 @@ pub fn ui_documentos(app: &mut OrdenadorApp, ui: &mut egui::Ui) {
                 "Sin bitácoras pendientes".to_string(),
             )
         };
-        kpi_card(&mut cols[2], "Última revertible", &val_r, col_r, &sub_r, |_| {});
+        kpi_card(
+            &mut cols[2],
+            "Última revertible",
+            &val_r,
+            col_r,
+            &sub_r,
+            |_| {},
+        );
     });
 
     ui.add_space(10.0);

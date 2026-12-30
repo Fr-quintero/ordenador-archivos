@@ -55,8 +55,8 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
     }
     static RE_DUP_SUF: OnceLock<Regex> = OnceLock::new();
     static RE_NORM_SEP: OnceLock<Regex> = OnceLock::new();
-    let re_dup_suf = RE_DUP_SUF
-        .get_or_init(|| Regex::new(r"(?i)(_\d+| - copia| - copy| copia)$").unwrap());
+    let re_dup_suf =
+        RE_DUP_SUF.get_or_init(|| Regex::new(r"(?i)(_\d+| - copia| - copy| copia)$").unwrap());
     let re_norm_sep = RE_NORM_SEP.get_or_init(|| Regex::new(r"[\s_\-\.]+").unwrap());
     let re_numsuf = regex_numsuf();
 
@@ -103,8 +103,16 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                     continue;
                 }
                 lista.sort_by(|a, b| {
-                    let a_suf = if re_numsuf.is_match(&file_stem_str(&a.path)) { 1 } else { 0 };
-                    let b_suf = if re_numsuf.is_match(&file_stem_str(&b.path)) { 1 } else { 0 };
+                    let a_suf = if re_numsuf.is_match(&file_stem_str(&a.path)) {
+                        1
+                    } else {
+                        0
+                    };
+                    let b_suf = if re_numsuf.is_match(&file_stem_str(&b.path)) {
+                        1
+                    } else {
+                        0
+                    };
                     a_suf
                         .cmp(&b_suf)
                         .then_with(|| a.name.len().cmp(&b.name.len()))
@@ -140,12 +148,7 @@ pub(super) fn buscar_duplicados_md5(ctx: &mut Contexto<'_>, cfg: &ConfigDescarga
                             }
                             Err(e) => {
                                 let rel = rel_path(ctx.root, &m.path);
-                                ctx.anota(
-                                    "ERROR_comparacion_duplicado",
-                                    &rel,
-                                    "",
-                                    &e,
-                                );
+                                ctx.anota("ERROR_comparacion_duplicado", &rel, "", &e);
                                 (ctx.on_log)(&format!(
                                     "Error comparando contenido de {} y {}: {}",
                                     keep_path.display(),

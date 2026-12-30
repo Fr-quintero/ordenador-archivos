@@ -75,9 +75,9 @@ impl Default for ConfigDescargas {
                 ".ordenador".into(),
             ],
             ext_doc: [
-                ".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".csv",
-                ".ppt", ".pptx", ".txt", ".md", ".xml", ".htm", ".html", ".msg", ".eml", ".one",
-                ".vsdx", ".epub",
+                ".pdf", ".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".csv", ".ppt",
+                ".pptx", ".txt", ".md", ".xml", ".htm", ".html", ".msg", ".eml", ".one", ".vsdx",
+                ".epub",
             ]
             .into_iter()
             .map(String::from)
@@ -105,9 +105,28 @@ impl Default for ConfigDescargas {
             .map(String::from)
             .collect(),
             ext_code: [
-                ".py", ".js", ".ts", ".sh", ".ps1", ".bat", ".cmd", ".sql", ".json", ".yml",
-                ".yaml", ".java", ".cs", ".php", ".rb", ".go", ".rs", ".c", ".cpp", ".h",
-                ".excalidraw", ".ipynb",
+                ".py",
+                ".js",
+                ".ts",
+                ".sh",
+                ".ps1",
+                ".bat",
+                ".cmd",
+                ".sql",
+                ".json",
+                ".yml",
+                ".yaml",
+                ".java",
+                ".cs",
+                ".php",
+                ".rb",
+                ".go",
+                ".rs",
+                ".c",
+                ".cpp",
+                ".h",
+                ".excalidraw",
+                ".ipynb",
             ]
             .into_iter()
             .map(String::from)
@@ -123,15 +142,12 @@ impl Default for ConfigDescargas {
 impl Default for ConfigDocumentos {
     fn default() -> Self {
         let no_tocar = [
-            "01 PROYECTOS",
-            "Archivos de Outlook",
-            "Virtual Machines",
-            "WindowsPowerShell",
-            "PowerShell",
+            "Proyectos",
             "Plantillas personalizadas de Office",
             "Grabaciones de sonido",
-            "Dell",
-            "deepseek-harness",
+            "Virtual Machines",
+            "PowerShell",
+            "WindowsPowerShell",
             "desktop.ini",
         ]
         .into_iter()
@@ -139,101 +155,30 @@ impl Default for ConfigDocumentos {
         .collect();
 
         let categorias: HashMap<String, String> = [
-            ("COT", "02 COTIZACIONES"),
-            ("DEF", "03 DEFLACTACIONES"),
-            ("OT", "04 ORDENES DE TRABAJO"),
-            ("SAN", "05 SANCIONES DE CAMPO"),
-            ("REP", "06 REPORTES DIARIOS"),
-            ("PTE", "07 PTE"),
-            ("GEN", "08 GENERADORES - PLANTILLAS TIPO"),
-            ("VIA", "09 VIATICOS"),
-            ("INS", "10 NAOS INSTITUCIONAL"),
-            ("SIS", "11 SISTEMAS Y SCRIPTS"),
-            ("RES", "12 RESPALDOS Y COMPRIMIDOS"),
-            ("INST", "13 INSTALADORES Y DRIVERS"),
+            ("DOC", "01 Documentos y Textos"),
+            ("HOJ", "02 Hojas de Calculo y Datos"),
+            ("PRE", "03 Presentaciones"),
+            ("PRO", "04 Proyectos y Notas"),
+            ("FAC", "05 Facturas y Finanzas"),
+            ("SCR", "06 Scripts y Codigo"),
+            ("RES", "07 Respaldos y Comprimidos"),
+            ("INST", "08 Instaladores"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
 
-        let plan_fijo: HashMap<String, String> = [
-            ("Cotizaciones", "02 COTIZACIONES"),
-            (
-                "OT 03 22.10.2026",
-                r"02 COTIZACIONES\OT-03 Deflactaciones y cotizaciones 22.10.2026",
-            ),
-            (
-                "OT 03 22.10.2026.zip",
-                r"02 COTIZACIONES\OT-03 Deflactaciones y cotizaciones 22.10.2026.zip",
-            ),
-            ("Deflactar", "03 DEFLACTACIONES"),
-            (
-                "ORDENES DE TRABAJO",
-                r"04 ORDENES DE TRABAJO\Catalogo de OTs RO-4818",
-            ),
-            (
-                "OT 04 y OT 05",
-                r"04 ORDENES DE TRABAJO\OT-04 y OT-05 Materiales y Anexo C-1",
-            ),
-            ("SANCIONES DE CAMPO", "05 SANCIONES DE CAMPO"),
-            ("REPORTES DIARIOS", "06 REPORTES DIARIOS"),
-            ("PTE\u{00B4}s", "07 PTE"),
-            ("TIPOS DE GENERADORES", "08 GENERADORES - PLANTILLAS TIPO"),
-            ("VIATICOS", "09 VIATICOS"),
-            ("IDENTIDAD NAOS", r"10 NAOS INSTITUCIONAL\Identidad de marca"),
-            ("Reuniones", r"10 NAOS INSTITUCIONAL\Reuniones"),
-            (
-                "arreglar-carpetas-outlook.js",
-                r"11 SISTEMAS Y SCRIPTS\Scripts Outlook\arreglar-carpetas-outlook.js",
-            ),
-            (
-                "reglas-outlook.js",
-                r"11 SISTEMAS Y SCRIPTS\Scripts Outlook\reglas-outlook.js",
-            ),
-            (
-                "reglas-outlook-v2.js",
-                r"11 SISTEMAS Y SCRIPTS\Scripts Outlook\reglas-outlook-v2.js",
-            ),
-            (
-                "renombrar-carpetas-outlook.js",
-                r"11 SISTEMAS Y SCRIPTS\Scripts Outlook\renombrar-carpetas-outlook.js",
-            ),
-            (
-                "inventario-apps",
-                r"11 SISTEMAS Y SCRIPTS\Inventario de aplicaciones",
-            ),
-            (
-                "Control de Bateria",
-                r"11 SISTEMAS Y SCRIPTS\Control de bateria",
-            ),
-            (
-                "RESPALDO VPS",
-                r"12 RESPALDOS Y COMPRIMIDOS\Respaldo VPS GI-NAOS 2026-06-04",
-            ),
-            (
-                "respaldo-datos-20260918-1302",
-                r"12 RESPALDOS Y COMPRIMIDOS\Respaldo equipo (datos y config) 2026-09-18",
-            ),
-            ("PAQUETES PU.zip", r"12 RESPALDOS Y COMPRIMIDOS\PAQUETES PU.zip"),
-            ("IMPRESORA", r"13 INSTALADORES Y DRIVERS\Driver impresora x64"),
-            ("ISO\u{00B4}s", r"13 INSTALADORES Y DRIVERS\ISO"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        let plan_fijo: HashMap<String, String> = HashMap::new();
 
         let reglas_nombre = [
-            (r"(?i)cotiz|complemento|confirmaci|proveedor|comparativo|\bEXT[_ -]", "COT"),
-            (r"(?i)deflact", "DEF"),
-            (r"(?i)sanci|^paquete", "SAN"),
-            (r"(?i)reporte|^RD[ _-]|bit.cora", "REP"),
-            (r"(?i)^OT[ _-]?\d|orden(es)? de trabajo|contrato|dossier", "OT"),
-            (r"(?i)^PTE", "PTE"),
-            (r"(?i)generador", "GEN"),
-            (r"(?i)vi.tico", "VIA"),
-            (r"(?i)identidad|reuni|minuta", "INS"),
+            (
+                r"(?i)factura|recibo|comprobante|presupuesto|cotizaci|finanza",
+                "FAC",
+            ),
+            (r"(?i)reporte|informe|minuta|actas?|resumen", "DOC"),
+            (r"(?i)proyecto|propuesta|manual", "PRO"),
             (r"(?i)respaldo|backup", "RES"),
-            (r"(?i)^ISO|driver|instalador|setup", "INST"),
+            (r"(?i)^iso|driver|instalador|setup", "INST"),
         ]
         .into_iter()
         .map(|(patron, categoria)| ReglaRegex {
@@ -243,12 +188,30 @@ impl Default for ConfigDocumentos {
         .collect();
 
         let reglas_ext: HashMap<String, String> = [
-            (".js", "SIS"),
-            (".ps1", "SIS"),
-            (".py", "SIS"),
-            (".cmd", "SIS"),
-            (".bat", "SIS"),
-            (".md", "SIS"),
+            (".pdf", "DOC"),
+            (".doc", "DOC"),
+            (".docx", "DOC"),
+            (".rtf", "DOC"),
+            (".odt", "DOC"),
+            (".txt", "DOC"),
+            (".xls", "HOJ"),
+            (".xlsx", "HOJ"),
+            (".xlsm", "HOJ"),
+            (".csv", "HOJ"),
+            (".ods", "HOJ"),
+            (".ppt", "PRE"),
+            (".pptx", "PRE"),
+            (".odp", "PRE"),
+            (".js", "SCR"),
+            (".ts", "SCR"),
+            (".ps1", "SCR"),
+            (".py", "SCR"),
+            (".sh", "SCR"),
+            (".cmd", "SCR"),
+            (".bat", "SCR"),
+            (".md", "SCR"),
+            (".rs", "SCR"),
+            (".go", "SCR"),
             (".sql", "RES"),
             (".zip", "RES"),
             (".rar", "RES"),
@@ -349,16 +312,20 @@ pub fn cargar_config_estricto(path: &Path) -> Result<AppConfig, String> {
     let clean = raw.trim_start_matches('\u{feff}');
     let cfg = serde_json::from_str::<AppConfig>(clean)
         .map_err(|e| format!("JSON inválido en '{}': {}", path.display(), e))?;
-    validar_config(&cfg).map_err(|e| format!("Configuración inválida en '{}': {}", path.display(), e))?;
+    validar_config(&cfg)
+        .map_err(|e| format!("Configuración inválida en '{}': {}", path.display(), e))?;
     Ok(cfg)
 }
 
 /// Guarda `config.json` de forma atómica (temporal + flush/sync + reemplazo) preservando el anterior si falla.
 pub fn guardar_config(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     validar_config(cfg)?;
-    let padre = path
-        .parent()
-        .ok_or_else(|| format!("Ruta de configuración sin carpeta padre: {}", path.display()))?;
+    let padre = path.parent().ok_or_else(|| {
+        format!(
+            "Ruta de configuración sin carpeta padre: {}",
+            path.display()
+        )
+    })?;
     fs::create_dir_all(sys::ruta_larga(padre))
         .map_err(|e| format!("No se pudo crear carpeta de configuración: {}", e))?;
 
@@ -419,7 +386,10 @@ mod tests {
         guardar_config(&cfg_path, &cfg).unwrap();
 
         let loaded = cargar_config_estricto(&cfg_path).unwrap();
-        assert!(loaded.documentos.no_tocar.contains(&"MiCarpetaPrivada".to_string()));
+        assert!(loaded
+            .documentos
+            .no_tocar
+            .contains(&"MiCarpetaPrivada".to_string()));
         assert_eq!(loaded.descargas.limite_duplicados_mb, 60);
 
         // Migración desde nombre antiguo `dias_basura_minutos`
@@ -459,7 +429,7 @@ mod tests {
         let mut cfg_bad_re = AppConfig::default();
         cfg_bad_re.documentos.reglas_nombre.push(ReglaRegex {
             patron: "[sin_cerrar".into(),
-            categoria: "COT".into(),
+            categoria: "FAC".into(),
         });
         assert!(validar_config(&cfg_bad_re).is_err());
 
